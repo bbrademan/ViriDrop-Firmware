@@ -1,0 +1,5 @@
+ViriDrop 2.2.1 (117)
+
+- Smart weather: the Weather page now asks for your area's normal daily water loss
+  (baseline), with a Suggest button that looks it up from your location. Without it
+  the weather service answered with code 51 and watering was not adjusted.
