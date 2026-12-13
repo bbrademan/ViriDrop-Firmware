@@ -1,0 +1,9 @@
+ViriDrop 2.2.1 (119)
+
+- The app uses the whole screen on a computer: a menu down the left side, Home in
+  columns, and the zones in a grid. Phones look the same as before.
+- Home shows the next 5 days of weather (Smart weather), the current temperature, and
+  a notice when about a quarter inch of rain or more is expected today or tomorrow,
+  with a Rain delay button.
+- The watering-level note now reads, for example, "Running at 52% of normal today
+  (48% shorter)".
