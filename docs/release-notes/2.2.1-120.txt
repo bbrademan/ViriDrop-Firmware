@@ -1,0 +1,7 @@
+ViriDrop 2.2.1 (120)
+
+- New page More > Zones in use: tick the outputs that have a valve wired, with quick
+  picks (Zones 1-4 ... 1-16). Unticked outputs are hidden and never run. This replaces
+  hiding zones one at a time.
+- The Master valve page now explains that its zone list chooses which zones open the
+  master valve (usually all of them), not which zones are used.
