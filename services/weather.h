@@ -80,6 +80,7 @@ extern int wt_errCode;
 extern unsigned char md_scales[]; // multiday watering scales
 extern unsigned char md_N; // number of elements in the md_scales array
 extern unsigned char mda;
+extern unsigned char wt_check_hours; // ViriDrop: weather check interval in hours (wto "fcu")
 extern unsigned char wt_monthly[];
 extern unsigned char wt_restricted;
 void parse_wto(char* wto);

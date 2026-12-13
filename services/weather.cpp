@@ -39,6 +39,8 @@ extern char ether_buffer[];
 unsigned char md_scales[MAX_N_MD_SCALES];
 unsigned char md_N = 0;
 unsigned char mda = 0;
+// ViriDrop: hours between weather checks, from wto "fcu" (1, 2, 3, 6 or 12; default 6).
+unsigned char wt_check_hours = 6;
 char wt_rawData[TMP_BUFFER_SIZE];
 int wt_errCode = HTTP_RQT_NOT_RECEIVED;
 unsigned char wt_monthly[12] = {100,100,100,100,100,100,100,100,100,100,100,100};
@@ -571,6 +573,7 @@ void GetWeather() {
 void parse_wto(char* wto) {
 	// reset variables to default values before parsing
 	mda = 0;
+	wt_check_hours = 6;
 	if(*(wto+1)){
 		// Wrap in curly braces
 		wto[0] = '{';
@@ -595,6 +598,10 @@ void parse_wto(char* wto) {
 			}
 			if(doc.containsKey("mda")){
 				mda = doc["mda"];
+			}
+			if(doc.containsKey("fcu")){
+				int h = doc["fcu"];
+				if (h == 1 || h == 2 || h == 3 || h == 6 || h == 12) wt_check_hours = (unsigned char)h;
 			}
 		}
 	}

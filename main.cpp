@@ -108,7 +108,7 @@ const char *user_agent_string = "ViriDrop/" TOSTRING(OS_FW_VERSION) "#" TOSTRING
 // to minimize conflicting events
 #define NTP_SYNC_INTERVAL       86413L  // NTP sync interval (in seconds)
 #define CHECK_NETWORK_INTERVAL  601     // Network checking timeout (in seconds)
-#define CHECK_WEATHER_TIMEOUT   21613L  // Weather check interval (in seconds)
+#define CHECK_WEATHER_OFFSET    13L     // Added to the weather check interval (wt_check_hours) to spread out events
 #define LCD_BACKLIGHT_TIMEOUT     15    // LCD backlight timeout (in seconds))
 #define PING_TIMEOUT              200   // Ping test timeout (in ms)
 #define UI_STATE_MACHINE_INTERVAL 50    // how often does ui_state_machine run (in ms)
@@ -1374,7 +1374,7 @@ void check_weather() {
 		CheckWeatherSensors();
 
 		time_os_t ntz = os.now_tz();
-		if (!os.checkwt_lasttime || (ntz > os.checkwt_lasttime + CHECK_WEATHER_TIMEOUT)) {
+		if (!os.checkwt_lasttime || (ntz > os.checkwt_lasttime + (time_os_t)wt_check_hours * 3600L + CHECK_WEATHER_OFFSET)) {
 			os.checkwt_lasttime = ntz;
 			#if defined(USE_DISPLAY)
 			if (!ui_state && !viridrop_board()) {

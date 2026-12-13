@@ -1,0 +1,6 @@
+ViriDrop 2.2.1 (118)
+
+- Weather update interval: on the Weather page (Smart) you can choose how often the
+  forecast and current conditions are refreshed: every 1, 2, 3, 6 (recommended) or
+  12 hours. The page shows about how many of your 15,000 free Xweather lookups a
+  month that uses. Watering amounts are still worked out once a day.
