@@ -22,6 +22,7 @@ const char* route_uris[] PROGMEM = {
 	"jsn", "csn", "dsn", "jsl", "dsl", "jsd",
 	"jz", "cz",  // ViriDrop: zone setup answers
 	"jg", "ga", "dg",  // ViriDrop: guest access
+	"jrg", "crg",      // ViriDrop: optional rain gauge
 #if defined(ESP32)
 	"rk",
 #endif
@@ -69,6 +70,8 @@ ApiHandler route_handlers[] = {
 	server_json_guests,
 	server_add_guest,
 	server_delete_guest,
+	server_json_rain_gauge,
+	server_change_rain_gauge,
 #if defined(ESP32)
 	server_rotate_cloud_key,
 #endif

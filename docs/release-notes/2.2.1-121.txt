@@ -1,0 +1,14 @@
+ViriDrop 2.2.1 (121)
+
+- Optional wireless rain gauge: new page More > Rain gauge. Off by default; while off,
+  nothing changes on the controller. Turn it on and tap Pair, then press RESET on a
+  ViriDrop rain gauge. The gauge talks straight to the controller (ESP-NOW over the
+  controller's Wi-Fi channel, no router in between).
+- Shows rain today, last 24 hours and last 7 days, an hour-by-hour chart for the last
+  48 hours, the gauge's temperature, battery and signal. A Rain gauge card appears on
+  Home once a gauge is paired.
+- Skip watering after rain: when the gauge measures at least the set amount in 24 hours
+  (0.25 in by default), the controller sets a rain delay (24 hours by default). It can be
+  cancelled on Home as usual.
+- The gauge's dry-weather check-in interval (15 minutes by default) is set from the app.
+- Needs the controller on Wi-Fi (not only Ethernet).

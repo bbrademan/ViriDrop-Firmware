@@ -52,7 +52,7 @@ test-updater-page:
 
 .PHONY: test-api
 test-api: test-updater-security
-test-api: test-hostname test-board-profiles test-hardware-detection test-storage-files test-sprinkler-log test-firmware-release test-buffer-filler test-string-buffer test-sensor-units test-system-internal-sensor test-weather-sensor-cache test-weather-failsafe test-output-sequencer test-bundle-codec test-w5500-frame test-ch390 test-ethernet-lifecycle test-flow-rate-window test-cycle-soak test-cycle-scheduler test-runtime-queue test-station-extra
+test-api: test-rain-gauge test-hostname test-board-profiles test-hardware-detection test-storage-files test-sprinkler-log test-firmware-release test-buffer-filler test-string-buffer test-sensor-units test-system-internal-sensor test-weather-sensor-cache test-weather-failsafe test-output-sequencer test-bundle-codec test-w5500-frame test-ch390 test-ethernet-lifecycle test-flow-rate-window test-cycle-soak test-cycle-scheduler test-runtime-queue test-station-extra
 	python3 -B -m unittest tests/test_esp8266_stack_guard.py
 	$(MAKE) clean
 	$(MAKE) VERSION=DEMO EXTRA_CXXFLAGS="-DHTTP_PORT=$(TEST_HTTP_PORT) -DWEATHER_RESPONSE_TEST_MAX_AGE_MS=2000"
@@ -224,6 +224,12 @@ test-weather-sensor-cache:
 			tests/weather_sensor_cache_test.cpp services/weather.cpp services/weather_failsafe.cpp \
 			platform/monotonic_clock.cpp \
 			-Wl,--gc-sections -o "$$output"; \
+		"$$output"
+
+.PHONY: test-rain-gauge
+test-rain-gauge:
+	@set -e; output=$$(mktemp); trap 'rm -f "$$output"' EXIT; \
+		$(CXX) -std=gnu++14 -I. tests/rain_gauge_test.cpp services/rain_gauge_log.cpp -o "$$output"; \
 		"$$output"
 
 .PHONY: test-weather-failsafe

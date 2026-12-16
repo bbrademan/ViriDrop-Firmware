@@ -2328,6 +2328,7 @@ void OpenSprinkler::factory_reset() {
 	remove_file(STATION_EXTRA_FILENAME);
 	remove_file(ZONE_PROFILE_FILENAME);  // ViriDrop
 	remove_file(GUESTS_FILENAME);        // ViriDrop: guests lose access on a factory reset
+	remove_file(RAIN_GAUGE_FILENAME);    // ViriDrop: rain gauge pairing and history
 
 	// 5. write 'done' file
 	file_write_byte(DONE_FILENAME, 0, 1);
