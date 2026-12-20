@@ -32,7 +32,7 @@
 														// if this number is different from the one stored in non-volatile memory
 														// a device reset will be automatically triggered
 
-#define OS_FW_MINOR    121  // Firmware minor version. ViriDrop releases count up from 100 (2.2.1(100), (101), ...)
+#define OS_FW_MINOR    122  // Firmware minor version. ViriDrop releases count up from 100 (2.2.1(100), (101), ...)
 
 /** Hardware version base numbers */
 #define OS_HW_VERSION_BASE   0x00 // OpenSprinkler

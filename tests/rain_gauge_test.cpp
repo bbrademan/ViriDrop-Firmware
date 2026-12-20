@@ -1,5 +1,6 @@
 // Native tests for services/rain_gauge_log (ViriDrop rain gauge bookkeeping).
 #include "services/rain_gauge_log.h"
+#include "services/rain_gauge_diag.h"
 #include "services/vdrg_protocol.h"
 #include <cstdio>
 
@@ -68,6 +69,38 @@ int main() {
 	CHECK(rg_tips_last_hours(c, n + 3600, 24) == 6);
 
 	CHECK(sizeof(vdrg_report_t) == 26);
+	CHECK(sizeof(vdrg_report2_t) == 36);
+	CHECK(sizeof(vdrg_report_ack2_t) == 14);
+
+	// ---- link diagnostics ----
+	static RgDiag dg; rg_diag_init(dg);
+	RgLogEntry e = {}; e.interval_s = 900; e.rssi = -60; e.seq = 10; e.tips = 5; e.t = 1000;
+	CHECK(rg_diag_add(dg, e));
+	CHECK(!rg_diag_add(dg, e));                                  // the same report twice
+	CHECK(dg.repeats == 1 && dg.received == 1);
+	e.seq = 11; e.t = 1900; e.rssi = -70; CHECK(rg_diag_add(dg, e));   // on time
+	CHECK(dg.missed == 0);
+	e.seq = 12; e.t = 1900 + 1800; e.rssi = -50; CHECK(rg_diag_add(dg, e));   // one check-in missing
+	CHECK(dg.missed == 1);
+	e.seq = 13; e.t = 3700 + 2700; CHECK(rg_diag_add(dg, e));     // two more missing
+	CHECK(dg.missed == 3);
+	CHECK(dg.rssi_min == -70 && dg.rssi_max == -50 && dg.rssi_n == 4);
+	CHECK(rg_diag_get(dg, 0).seq == 13 && rg_diag_get(dg, 3).seq == 10);
+	// debug mode: reports every 30 s are not "missed"; a 5-minute gap after a debug report is
+	e.xflags = VDRG_X_DEBUG; e.seq = 14; e.t = 6400 + 30; CHECK(rg_diag_add(dg, e));
+	e.seq = 15; e.t = 6430 + 30; CHECK(rg_diag_add(dg, e)); CHECK(dg.missed == 3);
+	e.seq = 16; e.t = 6460 + 300; CHECK(rg_diag_add(dg, e)); CHECK(dg.missed == 3 + 9);
+	// rain makes reports come early: never counted as missed
+	e.xflags = 0; e.seq = 17; e.t = 6760 + 60; CHECK(rg_diag_add(dg, e)); CHECK(dg.missed == 12);
+	// the log keeps the newest 50
+	for (int i = 0; i < 60; i++) { e.seq = (uint16_t)(100 + i); e.t += 900; rg_diag_add(dg, e); }
+	CHECK(dg.count == RG_LOG_LEN && rg_diag_get(dg, 0).seq == 159 && rg_diag_get(dg, RG_LOG_LEN - 1).seq == 110);
+	// debug mode timing and limits
+	rg_diag_set_debug(dg, 5000, 15); CHECK(rg_diag_debug_left(dg, 5000) == 900); CHECK(rg_diag_debug_left(dg, 5900) == 0);
+	rg_diag_set_debug(dg, 5000, 600); CHECK(rg_diag_debug_left(dg, 5000) == RG_DEBUG_MAX_S);
+	rg_diag_set_debug(dg, 5000, 0); CHECK(rg_diag_debug_left(dg, 5000) == 0);
+	rg_diag_set_debug(dg, 5000, 10); rg_diag_clear(dg);
+	CHECK(dg.count == 0 && dg.received == 0 && rg_diag_debug_left(dg, 5000) == 600);   // clearing keeps debug mode
 	std::printf(fails ? "rain gauge: %d of %d checks FAILED\n" : "rain gauge: all %d checks passed\n", fails ? fails : checks, checks);
 	return fails ? 1 : 0;
 }

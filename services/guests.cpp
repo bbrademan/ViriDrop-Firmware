@@ -119,7 +119,7 @@ bool guests_request_allowed(uint8_t level, const OTF::Request& req) {
 	const char* name = path + 1;
 
 	// Reading: status, programs, zones, options, history, zone setup answers, sensors, rain gauge.
-	static const char* const view[] = { "ja", "jc", "jo", "jp", "jpa", "jn", "js", "jl", "jz", "jsn", "jsl", "jsd", "jrg", nullptr };
+	static const char* const view[] = { "ja", "jc", "jo", "jp", "jpa", "jn", "js", "jl", "jz", "jsn", "jsl", "jsd", "jrg", "jrl", nullptr };
 	if (in_list(name, view)) return true;
 	if (level < GUEST_OPERATE) return false;
 

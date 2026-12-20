@@ -4,13 +4,21 @@
  *                  "temp":2275|null,"vbat":4012,"rssi":-61,"flags":0,"fw":1,"tip_um":508,"int":900,
  *                  "rain":{"today":12,"h24":30,"d7":145},           (hundredths of an inch)
  *                  "hourly":[...48 tip counts, oldest first...],
- *                  "skip":{"on":1,"in":25,"h":24,"last":T},"lifetime":1234,"reports":56}
+ *                  "skip":{"on":1,"in":25,"h":24,"last":T},"lifetime":1234,"reports":56,
+ *                  "link":{"tx":19,"ack":-58,"wake":2,"awake":180,"tries":1,"ext":1,      (last report; 122+)
+ *                          "n":40,"rep":1,"miss":0,"rmin":-72,"ravg":-63,"rmax":-58,"fails":0,"rescans":1},
+ *                  "dbg":{"left":840,"on":1,"asked":T}}       left = s of debug mode the controller asks for;
+ *                                                             on = the gauge's last report said it is in debug mode
+ *   /jrl?pw=x  -> {"now":T,"log":[[t,seq,tips,rssi,ack,tx,wake,tries,awake_ms,vbat,temp|null,flags,xflags,fails,rescans],...]}
+ *                  newest first, up to 50 reports since the controller started (RAM only; 122+)
  *   /crg?pw=x&en=1          turn the rain gauge option on (0 = off; history and pairing are kept)
  *        &pair=1            open pairing for 3 minutes (0 = close)
  *        &unpair=1          forget the paired gauge
  *        &int=900           gauge's dry-weather report interval, 60..3600 s
  *        &skon=1&skin=25&skh=24   measured rain -> rain delay: on/off, amount in 1/100 in (5..500), hours (1..96)
  *        &clear=1           clear the rain history
+ *        &dbg=15            debug mode for 15 minutes (1..60; 0 = off): the gauge reports every 30 s (122+)
+ *        &dclr=1            clear the report log and link counters (122+)
  * Reading is allowed for guests with view access; changing is the owner's.
  */
 #include "handler_context.h"
@@ -51,8 +59,36 @@ void server_json_rain_gauge(OTF_PARAMS_DEF) {
 		const uint32_t tips = t ? rg_tips_last_hours(s, t, 1) : 0;
 		bfill.emit_p(i ? PSTR("$L,") : PSTR("$L"), tips);
 	}
-	bfill.emit_p(PSTR("],\"skip\":{\"on\":$D,\"in\":$D,\"h\":$D,\"last\":$L},\"lifetime\":$L,\"reports\":$D}"),
+	bfill.emit_p(PSTR("],\"skip\":{\"on\":$D,\"in\":$D,\"h\":$D,\"last\":$L},\"lifetime\":$L,\"reports\":$D,"),
 		s.skip_on, s.skip_x100, s.skip_hours, s.last_delay_set, s.lifetime_tips, s.reports);
+	const RgDiag& d = rain_gauge_diag();
+	RgLogEntry z = {};
+	const RgLogEntry& e = d.count ? rg_diag_get(d, 0) : z;
+	const int ravg = d.rssi_n ? (int)((d.rssi_sum - (int32_t)d.rssi_n / 2) / (int32_t)d.rssi_n) : 0;
+	bfill.emit_p(PSTR("\"link\":{\"tx\":$D,\"ack\":$D,\"wake\":$D,\"awake\":$D,\"tries\":$D,\"ext\":$D,"),
+		(int)e.tx_dbm, (int)e.ack_rssi, e.wake, e.awake_ms, e.tries, e.ext);
+	bfill.emit_p(PSTR("\"n\":$L,\"rep\":$L,\"miss\":$L,\"rmin\":$D,\"ravg\":$D,\"rmax\":$D,\"fails\":$D,\"rescans\":$D},"),
+		d.received, d.repeats, d.missed, (int)d.rssi_min, ravg, (int)d.rssi_max, e.fails, e.rescans);
+	bfill.emit_p(PSTR("\"dbg\":{\"left\":$L,\"on\":$D,\"asked\":$L}}"),
+		rg_diag_debug_left(d, now), (d.count && (e.xflags & VDRG_X_DEBUG)) ? 1 : 0, d.debug_asked);
+	handle_return(HTML_OK);
+}
+
+void server_json_rain_gauge_log(OTF_PARAMS_DEF) {
+	if (!process_password(OTF_PARAMS)) return;
+	const RgDiag& d = rain_gauge_diag();
+	begin_response(res);
+	print_header(OTF_PARAMS);
+	bfill.emit_p(PSTR("{\"now\":$L,\"log\":["), (uint32_t)os.now_tz());
+	for (uint8_t i = 0; i < d.count; i++) {
+		const RgLogEntry& e = rg_diag_get(d, i);
+		bfill.emit_p(PSTR("$S[$L,$D,$L,$D,$D,$D,$D,$D,$D,$D,"), i ? "," : "", e.t, e.seq, e.tips, (int)e.rssi, (int)e.ack_rssi,
+			(int)e.tx_dbm, e.wake, e.tries, e.awake_ms, e.vbat_mv);
+		if (e.temp_c100 == VDRG_TEMP_NONE) bfill.emit_p(PSTR("null,"));
+		else bfill.emit_p(PSTR("$D,"), (int)e.temp_c100);
+		bfill.emit_p(PSTR("$D,$D,$D,$D]"), e.flags, e.xflags, e.fails, e.rescans);
+	}
+	bfill.emit_p(PSTR("]}"));
 	handle_return(HTML_OK);
 }
 
@@ -76,6 +112,12 @@ void server_change_rain_gauge(OTF_PARAMS_DEF) {
 		any = true;
 	}
 	if (get_long(req, "clear", v) && v) { rain_gauge_clear_history(); any = true; }
+	if (get_long(req, "dbg", v)) {
+		if (v < 0 || v > 60) handle_return(HTML_DATA_OUTOFBOUND);
+		if (v && !rain_gauge_store().paired) handle_return(HTML_NOT_PERMITTED);    // no gauge to put in debug mode
+		rain_gauge_set_debug((uint32_t)v); any = true;
+	}
+	if (get_long(req, "dclr", v) && v) { rain_gauge_clear_diag(); any = true; }
 	if (!any) handle_return(HTML_DATA_MISSING);
 	handle_return(HTML_SUCCESS);
 }

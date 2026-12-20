@@ -27,6 +27,7 @@ void server_add_guest(const OTF::Request&, OTF::Response&);            // ViriDr
 void server_delete_guest(const OTF::Request&, OTF::Response&);         // ViriDrop: /dg
 void server_json_rain_gauge(const OTF::Request&, OTF::Response&);     // ViriDrop: /jrg
 void server_change_rain_gauge(const OTF::Request&, OTF::Response&);   // ViriDrop: /crg
+void server_json_rain_gauge_log(const OTF::Request&, OTF::Response&); // ViriDrop: /jrl
 void server_json_log(const OTF::Request&, OTF::Response&);
 void server_delete_log(const OTF::Request&, OTF::Response&);
 void server_view_scripturl(const OTF::Request&, OTF::Response&);

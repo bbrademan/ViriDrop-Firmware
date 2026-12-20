@@ -229,7 +229,7 @@ test-weather-sensor-cache:
 .PHONY: test-rain-gauge
 test-rain-gauge:
 	@set -e; output=$$(mktemp); trap 'rm -f "$$output"' EXIT; \
-		$(CXX) -std=gnu++14 -I. tests/rain_gauge_test.cpp services/rain_gauge_log.cpp -o "$$output"; \
+		$(CXX) -std=gnu++14 -I. tests/rain_gauge_test.cpp services/rain_gauge_log.cpp services/rain_gauge_diag.cpp -o "$$output"; \
 		"$$output"
 
 .PHONY: test-weather-failsafe

@@ -17,6 +17,7 @@ extern OpenSprinkler os;
 namespace {
 
 RainGaugeStore g;
+RgDiag d;
 bool g_loaded = false;
 bool g_dirty = false;
 uint32_t g_last_save_ms = 0;
@@ -24,6 +25,7 @@ uint32_t g_pair_until_ms = 0;       // 0 = pairing closed
 
 void load() {
 	rg_store_init(g);
+	rg_diag_init(d);
 	RainGaugeStore t;
 	if (file_exists(RAIN_GAUGE_FILENAME) && file_read_block(RAIN_GAUGE_FILENAME, &t, 0, sizeof t) &&
 	    t.magic == RG_STORE_MAGIC && t.version == RG_STORE_VER) {
@@ -121,6 +123,7 @@ void handle(const RxMsg& m) {
 			g.gauge_boot = 0;
 			if (hello->tip_um >= 100 && hello->tip_um <= 2000) g.tip_um = hello->tip_um;
 			g.fw = hello->fw;
+			rg_diag_clear(d);                                // a new gauge: start its log afresh
 			g_pair_until_ms = 0;                             // one gauge per pairing
 			g_dirty = true;
 			save_now();
@@ -143,6 +146,16 @@ void handle(const RxMsg& m) {
 		g.flags = rp->flags;
 		g.fw = rp->fw;
 		g_dirty = true;
+		// diagnostics log (the extension comes from gauge firmware 2 and later)
+		RgLogEntry e = {};
+		e.t = now; e.tips = rp->tips_total; e.seq = rp->h.seq; e.vbat_mv = rp->vbat_mv; e.temp_c100 = rp->temp_c100;
+		e.rssi = m.rssi; e.tx_dbm = rp->tx_dbm; e.flags = rp->flags; e.interval_s = rp->interval_s;
+		if (m.len >= sizeof(vdrg_report2_t)) {
+			const vdrg_report2_t* r2 = (const vdrg_report2_t*)m.data;
+			e.ext = 1; e.wake = r2->x.wake; e.tries = r2->x.tries; e.ack_rssi = r2->x.ack_rssi; e.xflags = r2->x.xflags;
+			e.awake_ms = r2->x.awake_ms; e.fails = r2->x.fails; e.rescans = r2->x.rescans;
+		}
+		rg_diag_add(d, e);
 		// measured rain -> rain delay (only when the owner turned that on)
 		const uint32_t until = rg_rain_delay_until(g, now, os.nvdata.rd_stop_time);
 		if (until) {
@@ -150,9 +163,11 @@ void handle(const RxMsg& m) {
 			if (os.status.rain_delayed) os.nvdata_save();
 			g.last_delay_set = now;
 		}
-		vdrg_report_ack_t a = {};
-		fill_hdr(a.h, VDRG_REPORT_ACK);
-		a.interval_s = (rp->interval_s != g.interval_s) ? g.interval_s : 0;
+		vdrg_report_ack2_t a = {};
+		fill_hdr(a.a.h, VDRG_REPORT_ACK);
+		a.a.interval_s = (rp->interval_s != g.interval_s) ? g.interval_s : 0;
+		a.x.debug_s = (uint16_t)rg_diag_debug_left(d, now);   // 0 = off; old gauges ignore the extension
+		a.x.dflags = VDRG_D_VALID;
 		send_to(m.mac, &a, sizeof a);
 	}
 }
@@ -175,6 +190,12 @@ void rain_gauge_loop() {
 }
 
 const RainGaugeStore& rain_gauge_store() { ensure_loaded(); return g; }
+
+const RgDiag& rain_gauge_diag() { ensure_loaded(); return d; }
+
+void rain_gauge_set_debug(uint32_t minutes) { ensure_loaded(); rg_diag_set_debug(d, (uint32_t)os.now_tz(), minutes); }
+
+void rain_gauge_clear_diag() { ensure_loaded(); rg_diag_clear(d); }
 
 uint32_t rain_gauge_pairing_left() {
 	if (!pairing_open()) return 0;
@@ -207,6 +228,7 @@ void rain_gauge_unpair() {
 	g.paired = 0;
 	memset(g.mac, 0, sizeof g.mac);
 	g.reports = 0;
+	rg_diag_init(d);
 	save_now();
 }
 

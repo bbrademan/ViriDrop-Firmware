@@ -15,12 +15,22 @@
  */
 #include <stdint.h>
 #include "services/rain_gauge_log.h"
+#include "services/rain_gauge_diag.h"
 
 /** Call from the main loop: starts/stops ESP-NOW as needed, handles gauge messages, saves. */
 void rain_gauge_loop();
 
 /** Current settings and history (loaded on first use). */
 const RainGaugeStore& rain_gauge_store();
+
+/** Link diagnostics: report log, counters, debug mode (RAM only). */
+const RgDiag& rain_gauge_diag();
+
+/** Debug mode for `minutes` (1..60; 0 = off). The gauge picks it up at its next report. */
+void rain_gauge_set_debug(uint32_t minutes);
+
+/** Clears the report log and counters. */
+void rain_gauge_clear_diag();
 
 /** Seconds left in the pairing window (0 = closed). */
 uint32_t rain_gauge_pairing_left();

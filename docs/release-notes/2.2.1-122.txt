@@ -1,0 +1,15 @@
+ViriDrop 2.2.1 (122)
+
+- Rain gauge diagnostics (More > Rain gauge > Diagnostics):
+  - The time of the gauge's last report, as a clock time.
+  - Signal both ways: how strongly the controller hears the gauge, and how strongly the gauge
+    hears the controller's replies (gauge firmware 2 or later).
+  - The gauge's transmit power, what woke it (rain, timer, start-up, bench test), how long it
+    stayed awake, and how many sends each report took.
+  - Link counters: reports received, repeats, missed check-ins, lowest / average / highest signal,
+    failed sends and channel searches on the gauge.
+  - A log of the last 50 reports. It is kept in memory, so a restart clears it.
+- Debug mode: the app asks the gauge to report every 30 seconds for 5 to 60 minutes, then it goes
+  back to normal on its own. The gauge picks the request up at its next check-in (tip the bucket or
+  press its reset button to make that happen at once).
+- Older gauges keep working; they just show fewer details.
