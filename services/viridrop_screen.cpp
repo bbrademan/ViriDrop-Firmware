@@ -226,7 +226,7 @@ void viridrop_screen_info(uint32_t ms) {
 	} else if (sta_connected()) {
 		snprintf(l[1], sizeof(l[1]), "IP %s", useEth ? "(wired)" : WiFi.localIP().toString().c_str());
 		if (useEth) snprintf(l[2], sizeof(l[2]), "Wired network");
-		else snprintf(l[2], sizeof(l[2]), "%s  %d dBm", WiFi.SSID().c_str(), (int)WiFi.RSSI());
+		else snprintf(l[2], sizeof(l[2]), "%s ch %d %d dBm", WiFi.SSID().c_str(), (int)WiFi.channel(), (int)WiFi.RSSI());
 	} else {
 		snprintf(l[1], sizeof(l[1]), "Not connected");
 		wifi_problem(l[2], sizeof(l[2]));
