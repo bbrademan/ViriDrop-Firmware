@@ -22,6 +22,7 @@ bool g_loaded = false;
 bool g_dirty = false;
 uint32_t g_last_save_ms = 0;
 uint32_t g_pair_until_ms = 0;       // 0 = pairing closed
+uint8_t g_event = RG_EVENT_NONE;     // for the display: paired, or the pairing window ran out
 
 void load() {
 	rg_store_init(g);
@@ -109,6 +110,23 @@ void send_to(const uint8_t* mac, const void* d, size_t n) {
 
 void fill_hdr(vdrg_hdr_t& h, uint8_t type) { h.magic = VDRG_MAGIC; h.version = VDRG_VERSION; h.type = type; h.seq = ++g_seq; }
 
+// Take this gauge as ours (from its HELLO, or from a report while pairing is open).
+void pair_with(const RxMsg& m, uint8_t fw, uint16_t tip_um) {
+	memcpy(g.mac, m.mac, 6);
+	g.paired = 1;
+	g.reports = 0;
+	g.gauge_total = 0;
+	g.gauge_boot = 0;
+	if (tip_um >= 100 && tip_um <= 2000) g.tip_um = tip_um;
+	g.fw = fw;
+	g.rssi = m.rssi;
+	rg_diag_clear(d);                                // a new gauge: start its log afresh
+	g_pair_until_ms = 0;                             // one gauge per pairing
+	g_event = RG_EVENT_PAIRED;
+	g_dirty = true;
+	save_now();
+}
+
 void handle(const RxMsg& m) {
 	const vdrg_hdr_t* h = (const vdrg_hdr_t*)m.data;
 	const bool is_paired_gauge = g.paired && memcmp(m.mac, g.mac, 6) == 0;
@@ -116,17 +134,7 @@ void handle(const RxMsg& m) {
 		if (!is_paired_gauge) {
 			if (!pairing_open()) return;                    // a stranger, and pairing is closed: stay quiet
 			const vdrg_hello_t* hello = (const vdrg_hello_t*)m.data;
-			memcpy(g.mac, m.mac, 6);
-			g.paired = 1;
-			g.reports = 0;
-			g.gauge_total = 0;
-			g.gauge_boot = 0;
-			if (hello->tip_um >= 100 && hello->tip_um <= 2000) g.tip_um = hello->tip_um;
-			g.fw = hello->fw;
-			rg_diag_clear(d);                                // a new gauge: start its log afresh
-			g_pair_until_ms = 0;                             // one gauge per pairing
-			g_dirty = true;
-			save_now();
+			pair_with(m, hello->fw, hello->tip_um);
 		}
 		vdrg_hello_reply_t r = {};
 		fill_hdr(r.h, VDRG_HELLO_REPLY);
@@ -135,7 +143,13 @@ void handle(const RxMsg& m) {
 		send_to(m.mac, &r, sizeof r);
 		return;
 	}
-	if (h->type == VDRG_REPORT && m.len >= sizeof(vdrg_report_t) && is_paired_gauge) {
+	if (h->type == VDRG_REPORT && m.len >= sizeof(vdrg_report_t) && !is_paired_gauge && pairing_open()) {
+		// A gauge that still thinks it is paired (to this controller, which forgot it) only sends
+		// reports, never HELLO. While pairing is open, take it from its report.
+		const vdrg_report_t* rp = (const vdrg_report_t*)m.data;
+		pair_with(m, rp->fw, rp->tip_um);
+	}
+	if (h->type == VDRG_REPORT && m.len >= sizeof(vdrg_report_t) && g.paired && memcmp(m.mac, g.mac, 6) == 0) {
 		const vdrg_report_t* rp = (const vdrg_report_t*)m.data;
 		const uint32_t now = (uint32_t)os.now_tz();
 		if (rp->tip_um >= 100 && rp->tip_um <= 2000) g.tip_um = rp->tip_um;
@@ -184,7 +198,7 @@ void rain_gauge_loop() {
 	RxMsg m;
 	while (now_up && pop(m)) handle(m);
 #endif
-	if (g_pair_until_ms && !pairing_open()) g_pair_until_ms = 0;
+	if (g_pair_until_ms && !pairing_open()) { g_pair_until_ms = 0; g_event = RG_EVENT_PAIR_TIMEOUT; }
 	// save rain promptly (a minute at most), other changes within ten minutes
 	if (g_dirty && monotonic_millis() - g_last_save_ms > 60000UL) save_now();
 }
@@ -196,6 +210,12 @@ const RgDiag& rain_gauge_diag() { ensure_loaded(); return d; }
 void rain_gauge_set_debug(uint32_t minutes) { ensure_loaded(); rg_diag_set_debug(d, (uint32_t)os.now_tz(), minutes); }
 
 void rain_gauge_clear_diag() { ensure_loaded(); rg_diag_clear(d); }
+
+uint8_t rain_gauge_take_event() {
+	const uint8_t e = g_event;
+	g_event = RG_EVENT_NONE;
+	return e;
+}
 
 uint32_t rain_gauge_pairing_left() {
 	if (!pairing_open()) return 0;

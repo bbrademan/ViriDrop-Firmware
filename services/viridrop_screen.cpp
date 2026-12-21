@@ -8,6 +8,7 @@
 #include "../core/program.h"
 #include "../api/handler_context.h"
 #include "viridrop_display.h"
+#include "rain_gauge.h"
 
 extern ProgramData pd;
 extern String get_ap_ssid();
@@ -124,6 +125,11 @@ static void fill(VdScreen &s, time_os_t now) {
 	if (setup) {
 		strcpy(s.title, "Wi-Fi setup");
 		snprintf(s.detail, sizeof(s.detail), "Join %s", get_ap_ssid().c_str());
+	} else if (rain_gauge_pairing_left()) {
+		// The owner pressed Pair in the app: say what to do at the gauge.
+		strcpy(s.title, "Pairing");
+		fmt_left(s.title_right, sizeof(s.title_right), rain_gauge_pairing_left());
+		strcpy(s.detail, "Rain gauge: press its RST");
 	} else if (os.status.overcurrent_sid) {
 		s.alert = true;
 		if (os.status.overcurrent_sid == 255) strcpy(s.title, "Power fault");
@@ -175,6 +181,20 @@ static void fill(VdScreen &s, time_os_t now) {
 
 void viridrop_screen_update(time_os_t now) {
 	if (!os.lcd.present) return;
+	// Rain gauge pairing result: show it for 15 s (over anything else that is up).
+	switch (rain_gauge_take_event()) {
+		case RG_EVENT_PAIRED: {
+			const RainGaugeStore &g = rain_gauge_store();
+			char l1[32];
+			snprintf(l1, sizeof(l1), "Rain gauge, signal %d dBm", (int)g.rssi);
+			viridrop_screen_message(l1, "Paired", 15000);
+			return;
+		}
+		case RG_EVENT_PAIR_TIMEOUT:
+			viridrop_screen_message("No rain gauge heard", "Try again", 15000);
+			return;
+		default: break;
+	}
 	if (holding) {
 		if (!hold_timed || (int32_t)(millis() - hold_until) < 0) return;
 		holding = false;

@@ -13,3 +13,12 @@ ViriDrop 2.2.1 (122)
   back to normal on its own. The gauge picks the request up at its next check-in (tip the bucket or
   press its reset button to make that happen at once).
 - Older gauges keep working; they just show fewer details.
+- Rain gauge pairing:
+  - A gauge that was forgotten in the app can be paired again: while pairing is open, the
+    controller also takes a gauge from its first report (such a gauge still thinks it is paired,
+    so it never sends the "hello" that pairing used to need).
+  - The display shows "Pairing" with the time left and "press its RST", then "Paired" with the
+    signal, or "No rain gauge heard" when the 3 minutes run out.
+- Gauge firmware 2 (same release): searches again after 3 reports the controller doesn't answer;
+  an unpaired gauge searches every 30 s for 10 minutes after power-up or reset (then hourly), and
+  listens longer on each channel.
