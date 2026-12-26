@@ -50,3 +50,22 @@ void rain_gauge_unpair();
 bool rain_gauge_set_interval(uint32_t seconds);
 bool rain_gauge_set_skip(bool on, uint32_t x100, uint32_t hours);
 void rain_gauge_clear_history();
+
+/* ---- ViriDrop smart charger (heard over the same ESP-NOW radio; RAM only) ----
+ * Chargers are listened to while the rain gauge option is on (that is what starts ESP-NOW).
+ * Up to RG_MAX_CHARGERS are remembered, by MAC, until the controller restarts. */
+#define RG_MAX_CHARGERS 2
+struct RgCharger {
+	uint8_t  mac[6];
+	int8_t   rssi;
+	uint8_t  used;
+	uint32_t seen;          // controller time of the last status (os.now_tz)
+	uint16_t fw;
+	uint8_t  state, flags;
+	uint16_t vbat_mv, ichg_ma, mah, rest_mv;
+	uint32_t elapsed_s;
+	int16_t  temp_c100;
+	uint32_t ip;
+	char     name[13];
+};
+const RgCharger* rain_gauge_chargers();   // array of RG_MAX_CHARGERS; skip entries with used == 0

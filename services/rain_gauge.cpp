@@ -23,6 +23,7 @@ bool g_dirty = false;
 uint32_t g_last_save_ms = 0;
 uint32_t g_pair_until_ms = 0;       // 0 = pairing closed
 uint8_t g_event = RG_EVENT_NONE;     // for the display: paired, or the pairing window ran out
+RgCharger g_chg[RG_MAX_CHARGERS];
 
 void load() {
 	rg_store_init(g);
@@ -127,8 +128,37 @@ void pair_with(const RxMsg& m, uint8_t fw, uint16_t tip_um) {
 	save_now();
 }
 
+static_assert(sizeof(vdrg_chg_status_t) <= sizeof(RxMsg::data), "charger status must fit the receive queue");
+
+// A smart charger's status: remember it (by MAC; the oldest slot is reused) and say we heard it.
+void handle_charger(const RxMsg& m) {
+	const vdrg_chg_status_t* c = (const vdrg_chg_status_t*)m.data;
+	RgCharger* slot = nullptr;
+	for (auto& x : g_chg) if (x.used && memcmp(x.mac, m.mac, 6) == 0) { slot = &x; break; }
+	if (!slot) for (auto& x : g_chg) if (!x.used) { slot = &x; break; }
+	if (!slot) { slot = &g_chg[0]; for (auto& x : g_chg) if (x.seen < slot->seen) slot = &x; }
+	memcpy(slot->mac, m.mac, 6);
+	slot->used = 1;
+	slot->rssi = m.rssi;
+	slot->seen = (uint32_t)os.now_tz();
+	slot->fw = c->fw; slot->state = c->state; slot->flags = c->flags;
+	slot->vbat_mv = c->vbat_mv; slot->ichg_ma = c->ichg_ma; slot->mah = c->mah; slot->rest_mv = c->rest_mv;
+	slot->elapsed_s = c->elapsed_s; slot->temp_c100 = c->temp_c100; slot->ip = c->ip;
+	memcpy(slot->name, c->name, 12); slot->name[12] = 0;
+	for (int i = 0; i < 12 && slot->name[i]; i++)                      // keep it JSON-safe
+		if (slot->name[i] < 32 || slot->name[i] == '"' || slot->name[i] == '\\' || (uint8_t)slot->name[i] > 126) slot->name[i] = '_';
+	vdrg_chg_ack_t a = {};
+	fill_hdr(a.h, VDRG_CHG_ACK);
+	a.channel = (uint8_t)WiFi.channel();
+	send_to(m.mac, &a, sizeof a);
+}
+
 void handle(const RxMsg& m) {
 	const vdrg_hdr_t* h = (const vdrg_hdr_t*)m.data;
+	if (h->type == VDRG_CHG_STATUS) {
+		if (m.len >= sizeof(vdrg_chg_status_t)) handle_charger(m);
+		return;
+	}
 	const bool is_paired_gauge = g.paired && memcmp(m.mac, g.mac, 6) == 0;
 	if (h->type == VDRG_HELLO && m.len >= sizeof(vdrg_hello_t)) {
 		if (!is_paired_gauge) {
@@ -204,6 +234,8 @@ void rain_gauge_loop() {
 }
 
 const RainGaugeStore& rain_gauge_store() { ensure_loaded(); return g; }
+
+const RgCharger* rain_gauge_chargers() { return g_chg; }
 
 const RgDiag& rain_gauge_diag() { ensure_loaded(); return d; }
 

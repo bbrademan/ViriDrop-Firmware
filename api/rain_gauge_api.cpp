@@ -19,6 +19,10 @@
  *        &clear=1           clear the rain history
  *        &dbg=15            debug mode for 15 minutes (1..60; 0 = off): the gauge reports every 30 s (122+)
  *        &dclr=1            clear the report log and link counters (122+)
+ *   /jcg?pw=x  -> {"now":T,"chg":[{"mac":"AA:..","name":"Bench","seen":T,"online":1,"state":1,"flags":0,"vbat":3920,
+ *                  "ma":980,"mah":1240,"el":4560,"rest":0,"temp":2450|null,"ip":"192.168.1.50","rssi":-48,"fw":1},...]}
+ *                  smart chargers heard since the controller started (state: 0 no battery, 1 charging, 2 full,
+ *                  3 idle, 4 too hot; online = heard in the last 60 s; RAM only; 122+)
  * Reading is allowed for guests with view access; changing is the owner's.
  */
 #include "handler_context.h"
@@ -120,4 +124,29 @@ void server_change_rain_gauge(OTF_PARAMS_DEF) {
 	if (get_long(req, "dclr", v) && v) { rain_gauge_clear_diag(); any = true; }
 	if (!any) handle_return(HTML_DATA_MISSING);
 	handle_return(HTML_SUCCESS);
+}
+
+void server_json_chargers(OTF_PARAMS_DEF) {
+	if (!process_password(OTF_PARAMS)) return;
+	const uint32_t now = (uint32_t)os.now_tz();
+	const RgCharger* c = rain_gauge_chargers();
+	begin_response(res);
+	print_header(OTF_PARAMS);
+	bfill.emit_p(PSTR("{\"now\":$L,\"chg\":["), now);
+	bool first = true;
+	for (int i = 0; i < RG_MAX_CHARGERS; i++) {
+		const RgCharger& x = c[i];
+		if (!x.used) continue;
+		const bool online = now - x.seen <= 60;
+		const uint8_t* ip = (const uint8_t*)&x.ip;
+		bfill.emit_p(PSTR("$S{\"mac\":\"$X:$X:$X:$X:$X:$X\",\"name\":\"$S\",\"seen\":$L,\"online\":$D,\"state\":$D,\"flags\":$D,"),
+			first ? "" : ",", x.mac[0], x.mac[1], x.mac[2], x.mac[3], x.mac[4], x.mac[5], x.name, x.seen, online ? 1 : 0, x.state, x.flags);
+		bfill.emit_p(PSTR("\"vbat\":$D,\"ma\":$D,\"mah\":$D,\"el\":$L,\"rest\":$D,"), x.vbat_mv, x.ichg_ma, x.mah, x.elapsed_s, x.rest_mv);
+		if (x.temp_c100 == VDRG_TEMP_NONE) bfill.emit_p(PSTR("\"temp\":null,"));
+		else bfill.emit_p(PSTR("\"temp\":$D,"), (int)x.temp_c100);
+		bfill.emit_p(PSTR("\"ip\":\"$D.$D.$D.$D\",\"rssi\":$D,\"fw\":$D}"), ip[0], ip[1], ip[2], ip[3], (int)x.rssi, x.fw);
+		first = false;
+	}
+	bfill.emit_p(PSTR("]}"));
+	handle_return(HTML_OK);
 }

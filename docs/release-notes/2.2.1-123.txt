@@ -1,0 +1,12 @@
+ViriDrop 2.2.1 (123)
+
+- ViriDrop smart charger: the controller now hears ViriDrop 18650 chargers on the home Wi-Fi
+  (over the same radio link as the rain gauge, so the Rain gauge option must be on). It
+  remembers up to 2 chargers.
+- A Charger card on Home for each charger heard in the last hour: Charging (voltage, current,
+  mAh and time so far), Full (mAh, time, and the settled voltage 10 minutes after the charge
+  ends), Idle, No battery, or Too hot (the cell's temperature in degrees F), with a link to the
+  charger's own page.
+- The Info screen on the display shows the Wi-Fi channel.
+- This is also the first published release with the rain gauge (121) and the rain gauge
+  diagnostics and pairing changes (122); see those release notes.

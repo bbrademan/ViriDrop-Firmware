@@ -14,6 +14,8 @@ enum vdrg_type : uint8_t {
     VDRG_REPORT       = 0x02,   // gauge -> controller (unicast): counts, temperature, battery
     VDRG_HELLO_REPLY  = 0x81,   // controller -> gauge: "I'm here, on this channel" (only if paired or pairing is open)
     VDRG_REPORT_ACK   = 0x82,   // controller -> gauge: optional settings for the gauge
+    VDRG_CHG_STATUS   = 0x04,   // smart charger -> broadcast on its Wi-Fi channel, every 10 s (no pairing)
+    VDRG_CHG_ACK      = 0x84,   // controller -> charger: "heard you"
 };
 
 // report flags
@@ -102,3 +104,40 @@ typedef struct __attribute__((packed)) {
     vdrg_report_ack_t     a;
     vdrg_report_ack_ext_t x;
 } vdrg_report_ack2_t;
+
+// ---------------- ViriDrop smart charger (2.2.1(123) and later) ----------------
+// A mains-powered ESP32-C3 + TP4056 charger. It joins the home Wi-Fi (for its own web page) and
+// broadcasts its status over ESP-NOW on that channel. Any controller that is listening shows it;
+// there is no pairing, because the charger only reports and takes no commands.
+
+// vdrg_chg_status_t.state
+#define VDRG_CS_NO_BATTERY  0       // nothing in the holder (or the cell is below 2.5 V)
+#define VDRG_CS_CHARGING    1       // TP4056 red LED
+#define VDRG_CS_FULL        2       // TP4056 blue LED: charge finished
+#define VDRG_CS_IDLE        3       // a cell is in, neither LED lit (charger stopped)
+#define VDRG_CS_HOT         4       // cell over the temperature limit (probe fitted)
+
+// vdrg_chg_status_t.flags
+#define VDRG_CF_NO_PROBE    0x01    // no DS18B20 on the cell
+#define VDRG_CF_LOW_START   0x02    // this charge started below 3.0 V (deeply discharged cell)
+#define VDRG_CF_REST_DONE   0x04    // rest_mv is the settled voltage (10 min after full)
+
+typedef struct __attribute__((packed)) {
+    vdrg_hdr_t h;
+    uint16_t fw;           // charger firmware build
+    uint8_t  state;        // VDRG_CS_*
+    uint8_t  flags;        // VDRG_CF_*
+    uint16_t vbat_mv;      // battery voltage now (reads high while charging)
+    uint16_t ichg_ma;      // charge current now
+    uint16_t mah;          // mAh put in during this charge
+    uint32_t elapsed_s;    // length of this charge so far (stops counting when full)
+    uint16_t rest_mv;      // voltage 10 min after full (0 = not yet)
+    int16_t  temp_c100;    // cell temperature, 1/100 degC, or VDRG_TEMP_NONE
+    uint32_t ip;           // charger's IPv4 address in memory order (0 = none) for a link to its page
+    char     name[12];     // owner's name for it, NUL-padded (may fill all 12)
+} vdrg_chg_status_t;
+
+typedef struct __attribute__((packed)) {
+    vdrg_hdr_t h;
+    uint8_t  channel;      // controller's Wi-Fi channel
+} vdrg_chg_ack_t;
