@@ -1,0 +1,9 @@
+ViriDrop 2.2.1 (126)
+
+- API v1 history: /api/v1/history lists past zone runs (how long, which program, and how
+  much water with a flow sensor), rain delays, sensor events and the daily weather level,
+  newest first, for up to 30 days at a time.
+- API v1 on MQTT: with MQTT turned on, the controller publishes its full status on
+  viridrop/api/status whenever something changes, and each paired device's reading on
+  viridrop/device/<id> when it reports. Home automation systems no longer need to poll.
+- MQTT messages up to 2 KB now go through (the limit was 256 bytes).

@@ -2,7 +2,8 @@
  *
  * Built in steps: step 1 (reading: /, status, zones, programs, devices), step 2 (actions: run and stop
  * zones, run several, run and enable programs, stop all, rain delay, pause, controller on/off) and
- * step 3 (integration tokens: their own 4 slots in the guest table, /tokens). History comes later.
+ * step 3 (integration tokens: their own 4 slots in the guest table, /tokens) and step 4 (/history, and
+ * the status and device reports on MQTT).
  *
  * The actions reuse the same command code as the OpenSprinkler commands (api/commands.cpp), so the
  * two APIs always behave the same. */
@@ -17,6 +18,8 @@
 #include "services/rain_gauge.h"
 #include "services/vdrg_protocol.h"
 #include "services/weather.h"
+#include "services/mqtt.h"
+#include "storage/sprinkler_log.h"
 #include "external/ArduinoJson.hpp"
 
 #include <cstdio>
@@ -516,11 +519,8 @@ void emit_queue_entry(int sid, const ZoneState& z, bool running) {
 	else bfill.emit_p(PSTR("\"program\":null}"));
 }
 
-void get_status(Ctx& c) {
-	const uint32_t now = (uint32_t)os.now_tz();
-	refresh_next_starts(now);
-
-	// State fingerprint (no countdowns) -> rev.
+/** Fingerprint of everything /status shows, except countdowns. */
+uint32_t state_hash(uint32_t now) {
 	uint32_t h = v1::FNV_START;
 	h = v1::fnv_u32(h, os.status.enabled);
 	h = v1::fnv_u32(h, os.status.pause_state);
@@ -543,14 +543,19 @@ void get_status(Ctx& c) {
 	if (gauge_present()) h = v1::fnv_u32(v1::fnv_u32(h, g.last_seen), gauge_online(now));
 	const RgCharger* ch = rain_gauge_chargers();
 	for (int i = 0; i < RG_MAX_CHARGERS; i++) if (ch[i].used) h = v1::fnv_u32(v1::fnv_u32(h, ch[i].seen), ch[i].state);
-	const uint32_t rev = state_rev.update(h);
+	return h;
+}
 
+/** The /status object (everything after the HTTP head). Also published on MQTT. */
+void emit_status(uint32_t now, uint32_t rev) {
+	refresh_next_starts(now);
+	const RainGaugeStore& g = rain_gauge_store();
+	const RgCharger* ch = rain_gauge_chargers();
 	char name[MAX_SOPTS_SIZE * 2];
 	char raw[MAX_SOPTS_SIZE + 1];
 	os.sopt_load(SOPT_DEVICE_NAME, raw);
 	v1::json_escape(raw, name, sizeof(name));
 
-	head(c, 200);
 	bfill.emit_p(PSTR("{\"ok\":true,\"rev\":$L,\"config_rev\":$L,"), rev, cfg.rev);
 	emit_time("now", now);
 	bfill.emit_p(PSTR(",\"now_unix\":$L,\"name\":\"$S\",\"enabled\":$S,"), (uint32_t)(now - tz_minutes() * 60), name,
@@ -662,6 +667,13 @@ void get_status(Ctx& c) {
 		comma = true;
 	}
 	bfill.emit_p(PSTR("]}"));
+}
+
+void get_status(Ctx& c) {
+	const uint32_t now = (uint32_t)os.now_tz();
+	const uint32_t rev = state_rev.update(state_hash(now));
+	head(c, 200);
+	emit_status(now, rev);
 }
 
 void emit_zone(int sid, uint32_t now) {
@@ -1083,6 +1095,168 @@ void post_token_delete(Ctx& c, const char* seg) {
 	bfill.emit_p(PSTR("{\"ok\":true,\"id\":$L,\"deleted\":true}"), id);
 }
 
+
+// ---- step 4: history ----------------------------------------------------------------------
+
+constexpr uint32_t HISTORY_MAX_DAYS = 30;
+constexpr uint32_t HISTORY_DEFAULT_LIMIT = 100;
+constexpr uint32_t HISTORY_MAX_LIMIT = 200;
+
+enum HistType : uint8_t { HT_RUN = 1, HT_RAIN_DELAY = 2, HT_SENSOR = 4, HT_WATER_LEVEL = 8, HT_FLOW = 16, HT_ALL = 31 };
+
+uint8_t hist_type_of(const SprinklerLogRecord& r) {
+	switch (r.type) {
+	case LOGDATA_STATION: return HT_RUN;
+	case LOGDATA_RAINDELAY: return HT_RAIN_DELAY;
+	case LOGDATA_SENSOR1: case LOGDATA_SENSOR2: case LOGDATA_SENSOR3: case LOGDATA_SENSOR4: return HT_SENSOR;
+	case LOGDATA_WATERLEVEL: return HT_WATER_LEVEL;
+	case LOGDATA_FLOWSENSE: return HT_FLOW;
+	default: return 0;
+	}
+}
+
+/** Keeps the newest `cap` matching records (a ring), so the reply can list newest first. */
+struct HistCollect {
+	SprinklerLogRecord* ring;
+	uint32_t cap, count, next;
+	uint8_t types;
+	uint32_t total;
+};
+
+bool hist_visit(const SprinklerLogRecord& r, bool live, void* opaque) {
+	HistCollect& h = *static_cast<HistCollect*>(opaque);
+	if (!live) return true;
+	const uint8_t t = hist_type_of(r);
+	if (!t || !(t & h.types)) return true;
+	h.total++;
+	h.ring[h.next] = r;
+	h.next = (h.next + 1) % h.cap;
+	if (h.count < h.cap) h.count++;
+	return true;
+}
+
+double pulses_to_gallons(uint32_t pulses) {
+	const uint32_t per_pulse_x100 = ((uint32_t)os.iopts[IOPT_PULSE_RATE_1] << 8) + os.iopts[IOPT_PULSE_RATE_0];
+	return pulses * (per_pulse_x100 / 100.0);
+}
+
+void emit_volume(const char* key, double gal) {
+	bfill.emit_p(PSTR("\"$S\":{\"gal\":$E,\"l\":$E}"), key, round1(gal), round1(gal * 3.78541));
+}
+
+void emit_history_entry(const SprinklerLogRecord& r) {
+	const uint32_t end = r.timestamp, start = r.value <= end ? end - r.value : end;
+	switch (hist_type_of(r)) {
+	case HT_RUN: {
+		char name[STATION_NAME_SIZE * 2 + 8];
+		zone_name(r.station, name, sizeof(name));
+		bfill.emit_p(PSTR("{\"type\":\"run\",\"zone\":$D,\"name\":\"$S\","), r.station + 1, name);
+		emit_time("start", start);
+		bfill.emit_p(PSTR(","));
+		emit_time("end", end);
+		bfill.emit_p(PSTR(",\"seconds\":$L,"), r.value);
+		if (r.program >= 1 && r.program <= pd.nprograms) bfill.emit_p(PSTR("\"program\":$D,\"source\":\"program\""), r.program);
+		else bfill.emit_p(PSTR("\"program\":null,\"source\":\"$S\""), r.program == MANUAL_PID ? "manual" : "run_once");
+		if ((r.flags & SPRINKLER_LOG_FLAG_FLOW) && r.aux) {
+			const double gpm = r.aux / 100.0;
+			bfill.emit_p(PSTR(",\"rate\":{\"gpm\":$E,\"lpm\":$E},"), round2(gpm), round1(gpm * 3.78541));
+			emit_volume("volume", gpm * r.value / 60.0);
+		}
+		bfill.emit_p(PSTR("}"));
+		break;
+	}
+	case HT_RAIN_DELAY:
+		bfill.emit_p(PSTR("{\"type\":\"rain_delay\","));
+		emit_time("start", start);
+		bfill.emit_p(PSTR(","));
+		emit_time("end", end);
+		bfill.emit_p(PSTR(",\"seconds\":$L}"), r.value);
+		break;
+	case HT_SENSOR: {
+		const int8_t idx = sensor_index_from_log_code(r.type);
+		const char* kind = idx >= 0 && idx < 2 ? sensor_type_name(sensor_type(idx)) : nullptr;
+		bfill.emit_p(PSTR("{\"type\":\"sensor\",\"input\":$D,\"sensor\":\"$S\","), idx + 1, kind ? kind : "other");
+		emit_time("start", start);
+		bfill.emit_p(PSTR(","));
+		emit_time("end", end);
+		bfill.emit_p(PSTR(",\"seconds\":$L}"), r.value);
+		break;
+	}
+	case HT_WATER_LEVEL:
+		bfill.emit_p(PSTR("{\"type\":\"water_level\","));
+		emit_time("at", end);
+		bfill.emit_p(PSTR(",\"percent\":$L}"), r.value);
+		break;
+	case HT_FLOW:
+		bfill.emit_p(PSTR("{\"type\":\"flow\","));
+		emit_time("start", start);
+		bfill.emit_p(PSTR(","));
+		emit_time("end", end);
+		bfill.emit_p(PSTR(",\"seconds\":$L,"), r.value);
+		emit_volume("volume", pulses_to_gallons(r.aux));
+		bfill.emit_p(PSTR("}"));
+		break;
+	}
+}
+
+void get_history(Ctx& c) {
+	const uint32_t today = (uint32_t)os.now_tz() / 86400;
+	uint32_t first = today, last = today;
+	char buf[24];
+	uint32_t days = 0;
+	const Got gd = param_uint(c, "days", days);
+	const bool has_from = param(c, "from", buf, sizeof(buf));
+	if (gd == Got::Bad || (gd == Got::Ok && (days < 1 || days > HISTORY_MAX_DAYS))) {
+		fail(c, 400, "bad_parameter", "days must be 1 to 30."); return;
+	}
+	if (has_from) {
+		if (!v1::parse_date(buf, first)) { fail(c, 400, "bad_parameter", "from must be a date like 2026-12-20."); return; }
+		if (param(c, "to", buf, sizeof(buf))) {
+			if (!v1::parse_date(buf, last)) { fail(c, 400, "bad_parameter", "to must be a date like 2026-12-27."); return; }
+		}
+		if (first > last) { fail(c, 400, "bad_parameter", "from must be on or before to."); return; }
+		if (last - first >= HISTORY_MAX_DAYS) { fail(c, 400, "bad_parameter", "Ask for at most 30 days at a time."); return; }
+	} else {
+		const uint32_t n = gd == Got::Ok ? days : 1;
+		first = today + 1 >= n ? today + 1 - n : 0;
+	}
+	uint32_t limit = HISTORY_DEFAULT_LIMIT;
+	const Got gl = param_uint(c, "limit", limit);
+	if (gl == Got::Bad || (gl == Got::Ok && (limit < 1 || limit > HISTORY_MAX_LIMIT))) {
+		fail(c, 400, "bad_parameter", "limit must be 1 to 200."); return;
+	}
+	uint8_t types = HT_ALL;
+	if (param(c, "type", buf, sizeof(buf))) {
+		if (!strcmp(buf, "run")) types = HT_RUN;
+		else if (!strcmp(buf, "rain_delay")) types = HT_RAIN_DELAY;
+		else if (!strcmp(buf, "sensor")) types = HT_SENSOR;
+		else if (!strcmp(buf, "water_level")) types = HT_WATER_LEVEL;
+		else if (!strcmp(buf, "flow")) types = HT_FLOW;
+		else { fail(c, 400, "bad_parameter", "type must be run, rain_delay, sensor, water_level or flow."); return; }
+	}
+	SprinklerLogRecord* ring = new SprinklerLogRecord[limit];
+	if (!ring) { fail(c, 500, "internal", "Not enough memory for that many entries; ask for fewer."); return; }
+	HistCollect h = {ring, limit, 0, 0, types, 0};
+	SprinklerLogCursor next = {};
+	uint32_t scanned = 0;
+	bool done = false;
+	const bool ok = sprinkler_log_query(first, last, sprinkler_log_cursor_begin(), UINT32_MAX, hist_visit, &h, next, scanned, done);
+	if (!ok) { delete[] ring; fail(c, 500, "internal", "The history could not be read."); return; }
+	head(c, 200);
+	bfill.emit_p(PSTR("{\"ok\":true,"));
+	emit_time("from", first * 86400);
+	bfill.emit_p(PSTR(","));
+	emit_time("to", last * 86400 + 86399);
+	bfill.emit_p(PSTR(",\"total\":$L,\"more\":$S,\"entries\":["), h.total, h.total > h.count ? "true" : "false");
+	for (uint32_t i = 0; i < h.count; i++) {   // newest first
+		const uint32_t idx = (h.next + h.cap - 1 - i) % h.cap;
+		if (i) bfill.emit_p(PSTR(","));
+		emit_history_entry(ring[idx]);
+	}
+	bfill.emit_p(PSTR("]}"));
+	delete[] ring;
+}
+
 // ---- dispatch -----------------------------------------------------------------------------
 
 enum Kind : uint8_t { READ, ACTION_RUN, ACTION_FULL };
@@ -1165,10 +1339,7 @@ void dispatch(Ctx& c) {
 			else if (gate(c, READ, L_FULL)) get_tokens(c);
 			return;
 		}
-		if (!strcmp(s0, "history")) {
-			fail(c, 501, "not_implemented", "Coming in a later firmware.");
-			return;
-		}
+		if (!strcmp(s0, "history")) { if (gate(c, READ, L_VIEW)) get_history(c); return; }
 	}
 	fail(c, 404, "not_found", "There is no such call in API v1.");
 }
@@ -1185,4 +1356,61 @@ bool api_v1_handle(const OTF::Request& req, OTF::Response& res) {
 	if (c.body_bad) { fail(c, 400, "bad_json", "The request body is not valid JSON."); return true; }
 	dispatch(c);
 	return true;
+}
+
+// ---- step 4: MQTT reports -----------------------------------------------------------------
+
+namespace {
+
+constexpr size_t MQTT_JSON_MAX = 2000;   // fits the MQTT client's 2048-byte buffer (services/mqtt.cpp)
+
+/** Builds JSON with `emit` into a temporary buffer and publishes it (skipped if it doesn't fit). */
+template <typename F> void publish_json(const char* topic, F emit) {
+	char* buf = new char[MQTT_JSON_MAX];
+	if (!buf) return;
+	const BufferFiller saved = bfill;
+	bfill = BufferFiller(buf, MQTT_JSON_MAX);   // no flush: everything stays in buf
+	emit();
+	if (!bfill.overflowed()) os.mqtt.publish(topic, buf);
+	bfill = saved;
+	delete[] buf;
+}
+
+uint32_t mqtt_gauge_seen = 0;
+uint32_t mqtt_charger_seen[RG_MAX_CHARGERS] = {};
+uint32_t mqtt_status_rev = 0;
+uint32_t mqtt_status_ms = 0;
+constexpr uint32_t MQTT_STATUS_REPEAT_MS = 600000UL;   // resend unchanged status every 10 minutes
+
+} // namespace
+
+void api_v1_loop() {
+	static uint32_t last_ms = 0;
+	const uint32_t ms = monotonic_millis();
+	if (ms - last_ms < 1000) return;
+	last_ms = ms;
+	const uint32_t now = (uint32_t)os.now_tz();
+	if (now < 1600000000UL) return;   // clock not set yet (just after power-up)
+	const uint32_t rev = state_rev.update(state_hash(now));
+	if (!os.mqtt.enabled()) return;
+
+	if (rev != mqtt_status_rev || ms - mqtt_status_ms >= MQTT_STATUS_REPEAT_MS) {
+		mqtt_status_rev = rev;
+		mqtt_status_ms = ms;
+		publish_json("api/status", [&] { emit_status(now, rev); });
+	}
+	const RainGaugeStore& g = rain_gauge_store();
+	if (gauge_present() && g.last_seen && g.last_seen != mqtt_gauge_seen) {
+		mqtt_gauge_seen = g.last_seen;
+		publish_json("device/rg", [&] { emit_gauge(now, false); });
+	}
+	const RgCharger* ch = rain_gauge_chargers();
+	for (int i = 0; i < RG_MAX_CHARGERS; i++) {
+		if (!ch[i].used || ch[i].seen == mqtt_charger_seen[i]) continue;
+		mqtt_charger_seen[i] = ch[i].seen;
+		char topic[24], id[16];
+		charger_id(ch[i], id);
+		snprintf(topic, sizeof(topic), "device/%s", id);
+		publish_json(topic, [&] { emit_charger(ch[i], now, false); });
+	}
 }

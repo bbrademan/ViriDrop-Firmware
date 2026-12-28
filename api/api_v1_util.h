@@ -40,6 +40,12 @@ size_t json_escape(const char* src, char* dst, size_t dst_len);
 /** Controller-local epoch seconds + its UTC offset (minutes) -> "2026-12-27T18:30:05-06:00" (25 chars + 0). */
 void iso_time(uint32_t local_epoch, int offset_minutes, char out[26]);
 
+/** Days since 1970-01-01 for a civil date (proleptic Gregorian). */
+int32_t days_from_civil(int y, unsigned m, unsigned d);
+
+/** "2026-12-28" -> day number (days since 1970-01-01). False when not a real date in that format. */
+bool parse_date(const char* s, uint32_t& day);
+
 /** OpenSprinkler time zone option (quarter hours from UTC-12, 48 = UTC) -> minutes from UTC. */
 inline int tz_offset_minutes(uint8_t tz_option) { return ((int)tz_option - 48) * 15; }
 

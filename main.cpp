@@ -30,6 +30,7 @@
 #include "platform/clock.h"
 #include "services/weather.h"
 #include "api/server.h"
+#include "api/api_v1.h"
 #include "services/mqtt.h"
 #include "core/scheduler.h"
 #include "storage/logging.h"
@@ -1053,6 +1054,7 @@ void do_loop()
 		os.mqtt.subscribe();
 	}
 	os.mqtt.loop();
+	api_v1_loop();   // ViriDrop API v1: status change counter and MQTT status/device reports
 	os.apply_all_station_bits(overcurrent_monitor);
 	process_pending_overcurrent();
 

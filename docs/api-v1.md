@@ -3,9 +3,10 @@
 A small JSON API for running and watching a ViriDrop controller and the devices paired with it.
 It sits beside the OpenSprinkler commands (`/ja`, `/cm`, `/cv`, …), which stay unchanged.
 
-Status (firmware 2.2.1(125)): steps 1–3 are in — reading (`/`, `status`, `zones`, `programs`,
-`devices`), actions, and integration tokens (`/tokens`, More › Integrations in the app). `history`
-comes next. Full design: the "ViriDrop API v1 spec" doc.
+Status (firmware 2.2.1(126)): steps 1–4 are in — reading (`/`, `status`, `zones`, `programs`,
+`devices`), actions, integration tokens (`/tokens`, More › Integrations in the app), `history`,
+and status on MQTT. Step 5 (calls through cloud.viridrop.com) comes next. Full design: the
+"ViriDrop API v1 spec" doc.
 
 Code: `api/api_v1.cpp` (handlers), `api/api_v1_util.cpp` (helpers). Tests: `make test-api-v1-util`
 and `tests/api_v1_contract.py` (both part of `make test-api`).
@@ -62,6 +63,7 @@ and `tests/api_v1_contract.py` (both part of `make test-api`).
 | `GET /api/v1/tokens` | Full | Integration tokens: `[{id,name,level,last_used}]` (never the code) and `free` |
 | `POST /api/v1/tokens` | Full | `name` (≤ 24), `level` view/run/full (not above the caller's); replies the `token` once; 409 `tokens_full` |
 | `POST /api/v1/tokens/{id}/delete` | Full | Integration tokens only; it stops working at once |
+| `GET /api/v1/history` | View | Past runs and events, newest first; see below |
 
 ## /status
 
@@ -80,3 +82,29 @@ use, programs or the device list change (checked at most every 10 s). Other fiel
 one-off run, so its zones show `"program": null`.
 
 Flow rate assumes the flow sensor's pulse setting is in gallons per pulse.
+
+## /history
+What the controller's log holds. Ask with `days` (1–30, default 1 =
+today) or `from` and `to` dates (`2026-12-20`, at most 30 days; `to` defaults to `from`).
+`limit` 1–200 (default 100) keeps the newest entries; `total` counts every match and `more` is
+true when some were left out. `type` keeps one kind: `run`, `rain_delay`, `sensor`,
+`water_level` or `flow`.
+
+Entries (times are local, like everywhere in v1):
+- `run`: `zone`, `name`, `start`, `end`, `seconds`, `program` (number, or null), `source`
+  (`program`, `manual` for one zone run by hand, `run_once` for several zones or a program started
+  by hand); with a flow sensor also `rate {gpm,lpm}` and `volume {gal,l}`.
+- `rain_delay`: `start`, `end`, `seconds`.
+- `sensor`: `input` (1 or 2), `sensor` (rain, soil, …), `start`, `end`, `seconds` it was on.
+- `water_level`: `at`, `percent` (the weather adjustment that day).
+- `flow`: `start`, `end`, `seconds`, `volume {gal,l}` (whole-run flow reading).
+
+## MQTT
+When MQTT is on (the MQTT settings in the classic app, or the `mqtt` option), the
+controller also publishes, under its topic (default `viridrop`), not retained:
+- `<topic>/api/status`: the same JSON as `GET /api/v1/status`, whenever `rev` changes, and again
+  every 10 minutes so late subscribers catch up.
+- `<topic>/device/<id>` (`rg`, `chg-xxxxxx`): a device's entry from `/devices` each time it
+  reports.
+
+The OpenSprinkler MQTT messages (`<topic>/station/…`, `<topic>/availability`, …) are unchanged.

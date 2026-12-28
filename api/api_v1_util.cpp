@@ -110,6 +110,29 @@ static void civil_from_days(int32_t z, int& y, unsigned& m, unsigned& d) {
 	y = (int)(yy + (m <= 2));
 }
 
+int32_t days_from_civil(int y, unsigned m, unsigned d) {
+	y -= m <= 2;
+	const int32_t era = (y >= 0 ? y : y - 399) / 400;
+	const uint32_t yoe = (uint32_t)(y - era * 400);
+	const uint32_t doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+	const uint32_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	return era * 146097 + (int32_t)doe - 719468;
+}
+
+bool parse_date(const char* s, uint32_t& day) {
+	if (!s || strlen(s) != 10 || s[4] != '-' || s[7] != '-') return false;
+	for (int i = 0; i < 10; i++) if (i != 4 && i != 7 && (s[i] < '0' || s[i] > '9')) return false;
+	const int y = (s[0] - '0') * 1000 + (s[1] - '0') * 100 + (s[2] - '0') * 10 + (s[3] - '0');
+	const unsigned m = (unsigned)((s[5] - '0') * 10 + (s[6] - '0'));
+	const unsigned d = (unsigned)((s[8] - '0') * 10 + (s[9] - '0'));
+	if (y < 1970 || m < 1 || m > 12 || d < 1) return false;
+	static const uint8_t mdays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+	const bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+	if (d > (unsigned)(mdays[m - 1] + (m == 2 && leap ? 1 : 0))) return false;
+	day = (uint32_t)days_from_civil(y, m, d);
+	return true;
+}
+
 void iso_time(uint32_t local_epoch, int offset_minutes, char out[26]) {
 	const int32_t days = (int32_t)(local_epoch / 86400);
 	const uint32_t secs = local_epoch % 86400;

@@ -11,3 +11,8 @@
 /** Answers the request if its path is under /api/v1 (returns true); otherwise returns false
  *  and leaves the request to the caller. */
 bool api_v1_handle(const OTF::Request& req, OTF::Response& res);
+
+/** Call from the main loop: keeps the status change counter current and, when MQTT is on, publishes
+ *  <topic>/api/status (the /api/v1/status JSON) whenever it changes and <topic>/device/<id> whenever a
+ *  paired device reports. Does its work at most once a second. */
+void api_v1_loop();

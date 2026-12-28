@@ -83,6 +83,68 @@ class Client:
         return js
 
 
+class FakeBroker:
+    """Just enough MQTT to accept the controller's connection and record what it publishes (QoS 0)."""
+
+    def __init__(self, port):
+        import socket, threading
+        self.got, self.port = [], port
+        self.ls = socket.socket()
+        self.ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.ls.bind(("127.0.0.1", port))
+        self.ls.listen()
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        import threading
+        while True:
+            try:
+                s, _ = self.ls.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._client, args=(s,), daemon=True).start()
+
+    @staticmethod
+    def _read(s, n):
+        d = b""
+        while len(d) < n:
+            x = s.recv(n - len(d))
+            if not x:
+                raise EOFError
+            d += x
+        return d
+
+    def _client(self, s):
+        try:
+            while True:
+                typ = self._read(s, 1)[0] >> 4
+                mult, n = 1, 0
+                while True:
+                    b = self._read(s, 1)[0]
+                    n += (b & 127) * mult
+                    mult *= 128
+                    if not b & 128:
+                        break
+                body = self._read(s, n)
+                if typ == 1:
+                    s.sendall(b"\x20\x02\x00\x00")                    # CONNACK
+                elif typ == 3:
+                    tl = int.from_bytes(body[:2], "big")
+                    self.got.append((body[2:2 + tl].decode(), body[2 + tl:].decode()))
+                elif typ == 8:
+                    s.sendall(b"\x90\x03" + body[:2] + b"\x00")        # SUBACK
+                elif typ == 12:
+                    s.sendall(b"\xd0\x00")                              # PINGRESP
+        except (EOFError, OSError):
+            pass
+
+    def messages(self, topic):
+        return [json.loads(p) for t, p in self.got if t == topic]
+
+    def close(self):
+        self.ls.close()
+
+
 def wait_for(fn, what, timeout=6.0):
     end = time.time() + timeout
     while time.time() < end:
@@ -164,8 +226,19 @@ def main():
 
         st, _, js = c.post("/api/v1/status", token=view, body={})
         check(st == 405 and js["error"]["code"] == "use_get", "POST on a read")
-        st, _, js = c.get("/api/v1/history", token=view)
-        check(st == 501 and js["error"]["code"] == "not_implemented" and js["error"]["message"], "history later")
+        # History (step 4): checks on what can be asked; entries are checked after zones have run.
+        st, _, h = c.get("/api/v1/history", token=view)
+        check(st == 200 and h["ok"] and isinstance(h["entries"], list) and h["more"] in (True, False), f"history {st} {h}")
+        check(h["from"][:10] == h["to"][:10], f"history defaults to today {h['from']} {h['to']}")
+        check(c.get("/api/v1/history")[0] == 401, "history needs a token")
+        for bad in ["days=0", "days=31", "days=x", "limit=0", "limit=201", "type=bogus", "from=2026-02-30",
+                    "from=2026-12-20&to=2026-12-01", "from=2026-01-01&to=2026-03-01", "from=12/20/2026"]:
+            st, _, js = c.get(f"/api/v1/history?{bad}", token=view)
+            check(st == 400 and js["error"]["code"] == "bad_parameter" and js["error"]["message"], f"history {bad}: {st} {js}")
+        st, _, h7 = c.get("/api/v1/history?days=7", token=view)
+        check(st == 200 and h7["to"][:10] == h["to"][:10], "history days=7")
+        st, _, _ = c.post("/api/v1/history", token=full)
+        check(st == 405, "history is GET only")
         st, _, js = c.get("/api/v1/nope", token=view)
         check(st == 404 and js["error"]["code"] == "not_found", "unknown path")
 
@@ -382,6 +455,54 @@ def main():
         check(st == 405, "delete is POST only")
         r = c.classic("ga", name="Viaga", lv=2, kind=2)
         check(r["result"] == 1 and r["gid"] >= 8, f"/ga kind=2 makes a token {r}")
+
+        # ---- history entries (step 4) -----------------------------------------------------------
+        def runs():
+            return c.get("/api/v1/history?type=run&limit=200", token=view)[2]
+        wait_for(lambda: runs()["total"] >= 2, "zone runs to reach the history")
+        h = runs()
+        check(all(e["type"] == "run" for e in h["entries"]), "type=run filter")
+        e = h["entries"][0]
+        check(e["zone"] >= 1 and isinstance(e["name"], str) and e["seconds"] >= 0, f"run entry {e}")
+        from datetime import datetime
+        ts = lambda iso: datetime.fromisoformat(iso).timestamp()
+        check(ts(e["end"]) - ts(e["start"]) == e["seconds"], f"start + seconds = end {e}")
+        check(e["source"] in ("manual", "run_once", "program") and ("program" in e), f"run source {e}")
+        check(any(x["zone"] == 1 and x["source"] == "manual" and x["program"] is None for x in h["entries"]),
+              "a manual zone 1 run is listed")
+        ends = [ts(x["end"]) for x in h["entries"]]
+        check(ends == sorted(ends, reverse=True), "newest first")
+        st, _, one = c.get("/api/v1/history?type=run&limit=1", token=view)
+        check(st == 200 and len(one["entries"]) == 1 and one["more"] is True and one["total"] == h["total"], f"limit=1 {one}")
+        check(one["entries"][0] == h["entries"][0], "limit keeps the newest")
+        today = h["to"][:10]
+        st, _, d = c.get(f"/api/v1/history?from={today}&to={today}&type=run", token=view)
+        check(st == 200 and d["total"] == h["total"], "from/to for today")
+        st, _, d = c.get("/api/v1/history?from=2020-01-01&to=2020-01-02", token=view)
+        check(st == 200 and d["total"] == 0 and d["entries"] == [] and d["more"] is False, "an empty day")
+        st, _, d = c.get("/api/v1/history?type=rain_delay", token=view)
+        check(st == 200 and all(x["type"] == "rain_delay" and x["seconds"] >= 0 for x in d["entries"]), f"rain delays {d}")
+
+        # ---- MQTT status (step 4) -------------------------------------------------------------------
+        broker = FakeBroker(args.port + 2)
+        try:
+            cfg = {"en": 1, "host": "127.0.0.1", "port": args.port + 2, "user": "", "pass": "", "pubt": "viridrop", "subt": ""}
+            check(c.classic("co", mqtt=json.dumps(cfg))["result"] == 1, "turn MQTT on")
+            wait_for(lambda: broker.messages("viridrop/api/status"), "first MQTT status", timeout=10)
+            first = broker.messages("viridrop/api/status")[-1]
+            check(first["ok"] and "running" in first and "alerts" in first, f"MQTT status is the /status object {first}")
+            c.post("/api/v1/zones/1/run", token=run, body={"seconds": 2})
+            wait_for(lambda: any(m["running"] for m in broker.messages("viridrop/api/status")), "MQTT status with zone 1 on")
+            wait_for(lambda: not broker.messages("viridrop/api/status")[-1]["running"], "MQTT status after zone 1 ends", timeout=10)
+            msgs = broker.messages("viridrop/api/status")
+            revs = [m["rev"] for m in msgs]
+            check(revs == sorted(revs) and len(set(revs)) == len(revs), f"one message per change {revs}")
+            check(c.get("/api/v1/status", token=view)[2]["rev"] == msgs[-1]["rev"], "MQTT rev matches /status")
+            time.sleep(2.5)
+            check(len(broker.messages("viridrop/api/status")) == len(msgs), "nothing sent while nothing changes")
+        finally:
+            c.classic("co", mqtt=json.dumps({"en": 0, "host": "", "port": 1883, "user": "", "pass": "", "pubt": "", "subt": ""}))
+            broker.close()
 
         # A deleted token stops working at once.
         guests = c.classic("jg")["guests"]

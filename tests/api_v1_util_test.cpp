@@ -86,6 +86,29 @@ static void test_time() {
 	CHECK(!strcmp(s, "2000-02-29T00:00:00+05:30"));
 }
 
+static void test_dates() {
+	uint32_t d = 0;
+	CHECK(v1::days_from_civil(1970, 1, 1) == 0);
+	CHECK(v1::parse_date("2026-12-27", d) && d == 1798396205u / 86400);
+	CHECK(v1::parse_date("2000-02-29", d) && d == 951782400u / 86400);
+	CHECK(!v1::parse_date("2001-02-29", d));
+	CHECK(!v1::parse_date("2026-13-01", d));
+	CHECK(!v1::parse_date("2026-12-32", d));
+	CHECK(!v1::parse_date("2026-1-01", d));
+	CHECK(!v1::parse_date("26-12-01xx", d));
+	CHECK(!v1::parse_date(nullptr, d));
+	// Round trip with iso_time for every day of a leap year.
+	bool ok = true;
+	char s[26], date[11];
+	for (uint32_t day = (uint32_t)v1::days_from_civil(2028, 1, 1); day < (uint32_t)v1::days_from_civil(2029, 1, 1); day++) {
+		v1::iso_time(day * 86400, 0, s);
+		memcpy(date, s, 10); date[10] = 0;
+		uint32_t back = 0;
+		ok &= v1::parse_date(date, back) && back == day;
+	}
+	CHECK(ok);
+}
+
 static void test_battery() {
 	CHECK(v1::li_ion_percent(3000) == 0);
 	CHECK(v1::li_ion_percent(4250) == 100);
@@ -134,6 +157,7 @@ int main() {
 	test_tokens();
 	test_escape();
 	test_time();
+	test_dates();
 	test_battery();
 	test_bucket();
 	test_rev();

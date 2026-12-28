@@ -308,12 +308,14 @@ int OSMqtt::_init(void) {
 	#endif
 
 	mqtt_client = new PubSubClient(*client);
-	mqtt_client->setKeepAlive(OS_MQTT_KEEPALIVE);
 
 	if (mqtt_client == NULL) {
 		DEBUG_LOGF("MQTT Init: Failed to initialise client\r\n");
 		return MQTT_ERROR;
 	}
+	mqtt_client->setKeepAlive(OS_MQTT_KEEPALIVE);
+	// ViriDrop API v1 publishes the whole status (up to ~2 KB) on <topic>/api/status; the library default is 256.
+	mqtt_client->setBufferSize(2048);
 
 	return MQTT_SUCCESS;
 }
