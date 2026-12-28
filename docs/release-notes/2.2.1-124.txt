@@ -1,0 +1,11 @@
+ViriDrop 2.2.1 (124)
+
+- New: ViriDrop API v1, a simple JSON API at http://<controller>/api/v1/ for home automation
+  systems (RTI, Home Assistant), Siri Shortcuts and scripts. It reads the controller's status,
+  zones, programs and paired devices (rain gauge, chargers), and runs and stops zones and
+  programs, sets a rain delay or pause, and turns the controller on or off. It works at home
+  and through remote access. See docs/api-v1.md.
+- API v1 uses a token instead of the password: for now, a guest code from More > Give access
+  (its level decides what it may do). Integration tokens with their own slots come next.
+- The OpenSprinkler commands are unchanged; the app and anything else that uses them work as
+  before.

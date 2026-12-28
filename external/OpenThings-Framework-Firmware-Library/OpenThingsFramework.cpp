@@ -197,8 +197,9 @@ bool OpenThingsFramework::localServerLoop() {
     // Check for empty line (end of headers)
     if (lineLen == 1 && line[0] == '\r') break;
 
-    // Selective headers to keep
-    if (strncasecmp(line, "content-length:", 15) == 0) {
+    // Selective headers to keep (ViriDrop: plus Authorization and Content-Type for /api/v1)
+    if (strncasecmp(line, "content-length:", 15) == 0 || strncasecmp(line, "authorization:", 14) == 0 ||
+        strncasecmp(line, "content-type:", 13) == 0) {
       if (length + lineLen + 1 < headerBufferSize - 4) {
         memcpy(&buffer[length], line, lineLen);
         length += lineLen;

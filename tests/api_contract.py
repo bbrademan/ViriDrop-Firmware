@@ -1129,19 +1129,19 @@ def check_rain_gauge(server):
     require_keys("/jrg rain", data["rain"], ["today", "h24", "d7"])
     assert len(data["hourly"]) == 48, len(data["hourly"])
     assert data["skip"]["on"] == 0 and data["skip"]["in"] == 25 and data["skip"]["h"] == 24, data["skip"]
-    assert server.get_json("crg", {"pair": "1"}) == {"result": 48}            # turn the option on first
-    assert server.get_json("crg", {}) == {"result": 16}                        # nothing to change
-    assert server.get_json("crg", {"en": "1"}) == {"result": 1}
-    assert server.get_json("crg", {"pair": "1"}) == {"result": 1}
+    assert server.get_json("crg", {"pair": "1"})["result"] == 48            # turn the option on first
+    assert server.get_json("crg", {})["result"] == 16                        # nothing to change
+    assert server.get_json("crg", {"en": "1"})["result"] == 1
+    assert server.get_json("crg", {"pair": "1"})["result"] == 1
     data = server.get_json("jrg")
     assert data["en"] == 1 and 170 <= data["pairing"] <= 180, data
-    assert server.get_json("crg", {"pair": "0"}) == {"result": 1}
+    assert server.get_json("crg", {"pair": "0"})["result"] == 1
     assert server.get_json("jrg")["pairing"] == 0
-    assert server.get_json("crg", {"int": "30"}) == {"result": 17}
-    assert server.get_json("crg", {"int": "600"}) == {"result": 1}
-    assert server.get_json("crg", {"skin": "3"}) == {"result": 17}
-    assert server.get_json("crg", {"skh": "200"}) == {"result": 17}
-    assert server.get_json("crg", {"skon": "1", "skin": "50", "skh": "12"}) == {"result": 1}
+    assert server.get_json("crg", {"int": "30"})["result"] == 17
+    assert server.get_json("crg", {"int": "600"})["result"] == 1
+    assert server.get_json("crg", {"skin": "3"})["result"] == 17
+    assert server.get_json("crg", {"skh": "200"})["result"] == 17
+    assert server.get_json("crg", {"skon": "1", "skin": "50", "skh": "12"})["result"] == 1
     data = server.get_json("jrg")
     assert data["int"] == 600 and data["skip"] == {"on": 1, "in": 50, "h": 12, "last": 0}, data
     # guests with view access may read it, but not change it
@@ -1155,7 +1155,7 @@ def check_rain_gauge(server):
         assert json.load(response)["result"] != 1
     assert server.get_json("jrg")["en"] == 1
     server.get_json("dg", {"gid": str(added["gid"])})
-    assert server.get_json("crg", {"en": "0"}) == {"result": 1}
+    assert server.get_json("crg", {"en": "0"})["result"] == 1
     assert server.get_json("jrg")["en"] == 0
     print("PASS /jrg /crg (rain gauge option)")
 

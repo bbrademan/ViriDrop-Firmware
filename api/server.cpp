@@ -37,6 +37,7 @@
 #include "storage/maintenance.h"
 #include "storage/sprinkler_log.h"
 #include "handlers.h"
+#include "api_v1.h"
 #include "routes.h"
 #include "api/commands.h"
 #include "api/ui_assets.h"
@@ -3353,6 +3354,7 @@ void start_server_client() {
 		register_api_routes(*otf);
 		// ViriDrop: the embedded web app (/ui/...); anything else is still "Not found".
 		otf->onMissingPage([](const OTF::Request& req, OTF::Response& res) {
+			if (api_v1_handle(req, res)) return;   // ViriDrop API v1 (/api/v1/...)
 			if (serve_ui_asset(req, res)) return;
 			res.writeStatus(404, F("Not found"));
 			res.writeHeader(F("Content-Type"), F("text/plain"));
@@ -3404,6 +3406,14 @@ void initialize_otf() {
 		otf->on("/index.html", server_home);
 
 		register_api_routes(*otf);
+		// ViriDrop API v1 (/api/v1/...); anything else is still "Not found".
+		otf->onMissingPage([](const OTF::Request& req, OTF::Response& res) {
+			if (api_v1_handle(req, res)) return;
+			res.writeStatus(404, F("Not found"));
+			res.writeHeader(F("Content-Type"), F("text/plain"));
+			res.writeHeader(F("Connection"), F("close"));
+			res.writeBodyChunk((char *)"%s", "Not found");
+		});
 		callback_initialized = true;
 	}
 }

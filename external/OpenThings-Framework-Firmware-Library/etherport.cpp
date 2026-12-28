@@ -65,32 +65,53 @@ EthernetServer::~EthernetServer()
 
 bool EthernetServer::begin()
 {
+	int on = 1;
 	struct sockaddr_in6 sin = {};
 	sin.sin6_family = AF_INET6;
 	sin.sin6_port = htons(m_port);
 	sin.sin6_addr = in6addr_any;
 
-	if ((m_sock = socket(PF_INET6, SOCK_STREAM, 0)) < 0)
+	if ((m_sock = socket(PF_INET6, SOCK_STREAM, 0)) >= 0)
 	{
-		DEBUG_ETHERPORT("can't create shell listen socket");
-		return false;
+		if (setsockopt(m_sock, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)) < 0)
+		{
+			DEBUG_ETHERPORT("can't setsockopt SO_REUSEADDR");
+			return false;
+		}
+		int off = 0;
+		if (setsockopt(m_sock, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off)) < 0)
+		{
+			DEBUG_ETHERPORT("can't setsockopt IPV6_V6ONLY");
+			return false;
+		}
+		if (bind(m_sock, (struct sockaddr *) &sin, sizeof(sin)) < 0)
+		{
+			DEBUG_ETHERPORT("shell bind error");
+			return false;
+		}
 	}
-	int on = 1;
-	if (setsockopt(m_sock, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)) < 0)
+	else
 	{
-		DEBUG_ETHERPORT("can't setsockopt SO_REUSEADDR");
-		return false;
-	}
-	int off = 0;
-	if (setsockopt(m_sock, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off)) < 0)
-	{
-		DEBUG_ETHERPORT("can't setsockopt IPV6_V6ONLY");
-		return false;
-	}
-	if (bind(m_sock, (struct sockaddr *) &sin, sizeof(sin)) < 0)
-	{
-		DEBUG_ETHERPORT("shell bind error");
-		return false;
+		// ViriDrop: hosts without IPv6 (some containers) refuse AF_INET6; listen on IPv4 only.
+		struct sockaddr_in sin4 = {};
+		sin4.sin_family = AF_INET;
+		sin4.sin_port = htons(m_port);
+		sin4.sin_addr.s_addr = htonl(INADDR_ANY);
+		if ((m_sock = socket(PF_INET, SOCK_STREAM, 0)) < 0)
+		{
+			DEBUG_ETHERPORT("can't create shell listen socket");
+			return false;
+		}
+		if (setsockopt(m_sock, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)) < 0)
+		{
+			DEBUG_ETHERPORT("can't setsockopt SO_REUSEADDR");
+			return false;
+		}
+		if (bind(m_sock, (struct sockaddr *) &sin4, sizeof(sin4)) < 0)
+		{
+			DEBUG_ETHERPORT("shell bind error");
+			return false;
+		}
 	}
 	if (ioctl(m_sock, FIONBIO, (char*) &on) < 0)
 	{

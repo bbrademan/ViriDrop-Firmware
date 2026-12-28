@@ -105,6 +105,9 @@ namespace OTF {
     /** Returns the path of the request (not including the query) as a null-terminated string. */
     char *getPath() const;
 
+    /** The request's HTTP method (ViriDrop: needed by the /api/v1 dispatcher). */
+    HTTPMethod getMethod() const { return httpMethod; }
+
     /** Returns the decoded value of the specified query parameter as a null-terminated string, or NULL if the parameter was not set in the request. */
     char *getQueryParameter(const char *key) const;
 
