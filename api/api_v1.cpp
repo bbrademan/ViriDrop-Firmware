@@ -1,8 +1,8 @@
 /* ViriDrop API v1 (see api/api_v1.h and docs/api-v1.md).
  *
- * Built in steps. This file has step 1 (reading: /, status, zones, programs, devices) and step 2
- * (actions: run and stop zones, run several, run and enable programs, stop all, rain delay, pause,
- * controller on/off). Tokens are the existing guest codes for now; history comes in a later step.
+ * Built in steps: step 1 (reading: /, status, zones, programs, devices), step 2 (actions: run and stop
+ * zones, run several, run and enable programs, stop all, rain delay, pause, controller on/off) and
+ * step 3 (integration tokens: their own 4 slots in the guest table, /tokens). History comes later.
  *
  * The actions reuse the same command code as the OpenSprinkler commands (api/commands.cpp), so the
  * two APIs always behave the same. */
@@ -41,6 +41,7 @@ struct Ctx {
 	Path path;
 	OTF::HTTPMethod method;
 	int slot = -1;
+	uint8_t level = 0;
 	ArduinoJson::JsonDocument body;
 	bool body_json = false;
 	bool body_bad = false;   // looked like JSON but did not parse
@@ -191,6 +192,7 @@ bool authorize(Ctx& c, uint8_t need) {
 		return false;
 	}
 	c.slot = slot;
+	c.level = g.level;
 	uint32_t retry = 0;
 	if (!v1::bucket_take(read_buckets[slot], monotonic_millis(), v1::READ_BURST, v1::READ_MS_PER_TOKEN, &retry)) {
 		fail(c, 429, "rate_limited", "Too many requests; slow down (2 per second).", retry);
@@ -462,6 +464,27 @@ const char* charger_state_name(uint8_t s) {
 
 constexpr uint16_t BATTERY_LOW_MV = 3500;
 
+/** What a weather error means, in plain words (codes from the controller and the ViriDrop weather server). */
+const char* weather_error_text(int code) {
+	switch (code) {
+	case -2: return "The controller couldn't reach the weather server. Check its internet connection.";
+	case -3: return "The weather server took too long to answer. The controller will try again at the next check.";
+	case -4: return "The weather server sent an empty answer. The controller will try again at the next check.";
+	case 1: return "The weather data couldn't be used to work out a watering level.";
+	case 10: return "There isn't a full day of weather data for this location yet.";
+	case 11: return "The weather service left out a value the watering level needs.";
+	case 12: return "The weather service (Xweather) didn't answer or refused the request. A common cause is the monthly lookup limit being used up.";
+	case 2: case 20: case 21: case 22: return "The controller's location couldn't be found. Check it in More > Controller.";
+	case 31: case 32: case 35: return "The Xweather key is missing or wasn't accepted. Check it in More > Weather.";
+	case 33: case 34: case 30: case 3: return "The personal weather station settings aren't usable.";
+	case 4: case 40: case 41: return "This weather method doesn't work with the chosen weather service.";
+	case 5: case 50: case 51: return "The weather settings are incomplete. For Smart, set the normal daily water loss in More > Weather.";
+	default: return "The weather server had an unexpected problem. Watering continues at the last level.";
+	}
+}
+
+const char* level_name(uint8_t lv) { return lv >= L_FULL ? "full" : lv >= L_RUN ? "run" : "view"; }
+
 // ---- step 1: reading ----------------------------------------------------------------------
 
 void get_info(Ctx& c) {
@@ -607,24 +630,35 @@ void get_status(Ctx& c) {
 		comma = true;
 	}
 
-	// Open problems.
+	// Open problems, each with a plain-language message.
 	bfill.emit_p(PSTR("],\"alerts\":["));
 	comma = false;
+	char msg[200], esc[240];
 	if (os.status.overcurrent_sid) {
-		if (os.status.overcurrent_sid == 255) bfill.emit_p(PSTR("{\"code\":\"overcurrent\",\"zone\":null}"));
-		else bfill.emit_p(PSTR("{\"code\":\"overcurrent\",\"zone\":$D}"), os.status.overcurrent_sid);
+		if (os.status.overcurrent_sid == 255) {
+			bfill.emit_p(PSTR("{\"code\":\"overcurrent\",\"zone\":null,\"message\":\"Too much current on the zone outputs, so watering was stopped. Check the valve wiring for a short, then clear the alert in the app.\"}"));
+		} else {
+			char zn[STATION_NAME_SIZE + 1];
+			zone_name_raw(os.status.overcurrent_sid - 1, zn);
+			snprintf(msg, sizeof(msg), "Zone %d (%s) drew too much current and was turned off. Check its valve and wiring, then clear the alert in the app.",
+				(int)os.status.overcurrent_sid, zn);
+			v1::json_escape(msg, esc, sizeof(esc));
+			bfill.emit_p(PSTR("{\"code\":\"overcurrent\",\"zone\":$D,\"message\":\"$S\"}"), os.status.overcurrent_sid, esc);
+		}
 		comma = true;
 	}
 	if (os.iopts[IOPT_USE_WEATHER] && wt_errCode != 0 && wt_errCode != -1) {   // -1 = not checked yet
-		bfill.emit_p(PSTR("$S{\"code\":\"weather_failed\",\"error\":$D}"), comma ? "," : "", wt_errCode);
+		v1::json_escape(weather_error_text(wt_errCode), esc, sizeof(esc));
+		bfill.emit_p(PSTR("$S{\"code\":\"weather_failed\",\"error\":$D,\"message\":\"$S\"}"), comma ? "," : "", wt_errCode, esc);
 		comma = true;
 	}
 	if (gauge_present() && !gauge_online(now)) {
-		bfill.emit_p(PSTR("$S{\"code\":\"device_offline\",\"device\":\"rg\"}"), comma ? "," : "");
+		bfill.emit_p(PSTR("$S{\"code\":\"device_offline\",\"device\":\"rg\",\"message\":\"The rain gauge hasn't reported for a while. Check its battery and that it is within range of the controller.\"}"), comma ? "," : "");
 		comma = true;
 	}
 	if (gauge_present() && g.vbat_mv && g.vbat_mv < BATTERY_LOW_MV) {
-		bfill.emit_p(PSTR("$S{\"code\":\"device_battery_low\",\"device\":\"rg\"}"), comma ? "," : "");
+		snprintf(msg, sizeof(msg), "The rain gauge battery is low (%d%%). Charge or replace its 18650 cell soon.", v1::li_ion_percent(g.vbat_mv));
+		bfill.emit_p(PSTR("$S{\"code\":\"device_battery_low\",\"device\":\"rg\",\"message\":\"$S\"}"), comma ? "," : "", msg);
 		comma = true;
 	}
 	bfill.emit_p(PSTR("]}"));
@@ -995,6 +1029,60 @@ void post_controller(Ctx& c) {
 	bfill.emit_p(PSTR("{\"ok\":true,\"enabled\":$S}"), os.status.enabled ? "true" : "false");
 }
 
+// ---- step 3: integration tokens -----------------------------------------------------------
+
+void get_tokens(Ctx& c) {
+	head(c, 200);
+	bfill.emit_p(PSTR("{\"ok\":true,\"tokens\":["));
+	bool comma = false;
+	int used = 0;
+	GuestRecord g;
+	char name[GUEST_NAME_LEN * 2 + 8];
+	for (int i = GUEST_PEOPLE; i < MAX_GUESTS; i++) {
+		if (!guests_get(i, g) || g.used != GUEST_KIND_TOKEN) continue;
+		used++;
+		v1::json_escape(g.name, name, sizeof(name));
+		bfill.emit_p(PSTR("$S{\"id\":$D,\"name\":\"$S\",\"level\":\"$S\","), comma ? "," : "", i, name, level_name(g.level));
+		emit_time("last_used", g.last_used);
+		bfill.emit_p(PSTR("}"));
+		comma = true;
+	}
+	bfill.emit_p(PSTR("],\"free\":$D}"), GUEST_TOKENS - used);
+}
+
+void post_token(Ctx& c) {
+	char name[GUEST_NAME_LEN + 8];
+	if (!param(c, "name", name, sizeof(name)) || !name[0]) { fail(c, 400, "bad_parameter", "Give the token a name, for example \"RTI XP-8\"."); return; }
+	if (strlen(name) > GUEST_NAME_LEN) { fail(c, 400, "bad_parameter", "The name can be at most 24 characters."); return; }
+	char lv[8];
+	if (!param(c, "level", lv, sizeof(lv))) { fail(c, 400, "bad_parameter", "Give a level: view, run or full."); return; }
+	uint8_t level = 0;
+	if (!strcmp(lv, "view") || !strcmp(lv, "1")) level = L_VIEW;
+	else if (!strcmp(lv, "run") || !strcmp(lv, "2")) level = L_RUN;
+	else if (!strcmp(lv, "full") || !strcmp(lv, "3")) level = L_FULL;
+	else { fail(c, 400, "bad_parameter", "The level must be view, run or full."); return; }
+	if (level > c.level) { fail(c, 403, "level_too_low", "A token can't make a token with more access than its own."); return; }
+	char code[GUEST_CODE_LEN + 1];
+	const int slot = guests_add(name, level, 0, code, GUEST_KIND_TOKEN);
+	if (slot < 0) { fail(c, 409, "tokens_full", "All 4 integration token slots are in use. Delete one first."); return; }
+	char esc[GUEST_NAME_LEN * 2 + 8];
+	v1::json_escape(name, esc, sizeof(esc));
+	head(c, 200);
+	bfill.emit_p(PSTR("{\"ok\":true,\"id\":$D,\"name\":\"$S\",\"level\":\"$S\",\"token\":\"$S\"}"), slot, esc, level_name(level), code);
+}
+
+void post_token_delete(Ctx& c, const char* seg) {
+	uint32_t id = 0;
+	GuestRecord g;
+	if (!v1::parse_uint(seg, id) || id < GUEST_PEOPLE || id >= MAX_GUESTS || !guests_get((int)id, g) || g.used != GUEST_KIND_TOKEN) {
+		fail(c, 404, "token_not_found", "There is no integration token with that id.");
+		return;
+	}
+	if (!guests_remove((int)id)) { fail(c, 500, "internal", "Could not delete the token."); return; }
+	head(c, 200);
+	bfill.emit_p(PSTR("{\"ok\":true,\"id\":$L,\"deleted\":true}"), id);
+}
+
 // ---- dispatch -----------------------------------------------------------------------------
 
 enum Kind : uint8_t { READ, ACTION_RUN, ACTION_FULL };
@@ -1063,12 +1151,21 @@ void dispatch(Ctx& c) {
 		if (p.n == 1) { if (gate(c, READ, L_VIEW)) get_devices(c); return; }
 		if (p.n == 2) { if (gate(c, READ, L_VIEW)) get_device(c, p.seg[1]); return; }
 	}
+	if (!strcmp(s0, "tokens") && p.n == 3 && !strcmp(p.seg[2], "delete")) {
+		if (gate(c, ACTION_FULL, L_FULL)) post_token_delete(c, p.seg[1]);
+		return;
+	}
 	if (p.n == 1) {
 		if (!strcmp(s0, "stop")) { if (gate(c, ACTION_RUN, L_RUN)) post_stop(c); return; }
 		if (!strcmp(s0, "rain-delay")) { if (gate(c, ACTION_RUN, L_RUN)) post_rain_delay(c); return; }
 		if (!strcmp(s0, "pause")) { if (gate(c, ACTION_RUN, L_RUN)) post_pause(c); return; }
 		if (!strcmp(s0, "controller")) { if (gate(c, ACTION_FULL, L_FULL)) post_controller(c); return; }
-		if (!strcmp(s0, "history") || !strcmp(s0, "tokens")) {
+		if (!strcmp(s0, "tokens")) {
+			if (c.method == OTF::HTTP_POST) { if (gate(c, ACTION_FULL, L_FULL)) post_token(c); }
+			else if (gate(c, READ, L_FULL)) get_tokens(c);
+			return;
+		}
+		if (!strcmp(s0, "history")) {
 			fail(c, 501, "not_implemented", "Coming in a later firmware.");
 			return;
 		}

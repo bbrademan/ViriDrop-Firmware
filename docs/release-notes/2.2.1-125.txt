@@ -1,0 +1,9 @@
+ViriDrop 2.2.1 (125)
+
+- API v1 integration tokens: up to 4 tokens for home automation systems, Siri Shortcuts and
+  scripts, in their own slots, so they never use up the 8 places for people in Give access.
+  Make, copy and delete them in the app (More > Integrations), or with /api/v1/tokens.
+- API v1 alerts now explain themselves in plain words (for example, why the weather check
+  failed and what to do), next to the code.
+- Give access and integration tokens are kept in the same file; guests saved by older
+  firmware are kept.

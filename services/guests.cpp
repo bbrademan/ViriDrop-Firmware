@@ -27,20 +27,34 @@ static bool guests_read(int slot, GuestRecord& out) {
 	if (!file_read_block(GUESTS_FILENAME, &out, (uint32_t)slot * sizeof(GuestRecord), sizeof(GuestRecord))) return false;
 	out.code[GUEST_CODE_LEN] = 0;
 	out.name[GUEST_NAME_LEN] = 0;
-	return out.used == 1;
+	return out.used == GUEST_KIND_PERSON || out.used == GUEST_KIND_TOKEN;
+}
+
+/** Makes sure the file holds MAX_GUESTS records (files from older firmware hold 8). */
+static bool guests_file_ready() {
+	const uint32_t want = (uint32_t)MAX_GUESTS * sizeof(GuestRecord);
+	uint32_t have = 0;
+	if (file_exists(GUESTS_FILENAME)) {
+		os_file_type f = file_open(GUESTS_FILENAME, FileOpenMode::Read);
+		if (!f) return false;
+		have = file_size(f);
+		file_close(f);
+		if (have >= want) return true;
+		have -= have % sizeof(GuestRecord);
+	}
+	os_file_type file = file_open(GUESTS_FILENAME, have ? FileOpenMode::ReadWrite : FileOpenMode::WriteTruncate);
+	if (!file) return false;
+	GuestRecord empty;
+	memset(&empty, 0, sizeof(empty));
+	bool ok = !have || file_seek(file, have);
+	for (uint32_t pos = have; pos < want && ok; pos += sizeof(GuestRecord)) ok = file_write(file, &empty, sizeof(empty)) == (int)sizeof(empty);
+	file_close(file);
+	return ok;
 }
 
 static bool guests_write(int slot, const GuestRecord& rec) {
-	if (!file_exists(GUESTS_FILENAME)) {
-		os_file_type file = file_open(GUESTS_FILENAME, FileOpenMode::WriteTruncate);
-		if (!file) return false;
-		GuestRecord empty;
-		memset(&empty, 0, sizeof(empty));
-		bool ok = true;
-		for (int i = 0; i < MAX_GUESTS && ok; i++) ok = file_write(file, &empty, sizeof(empty)) == (int)sizeof(empty);
-		file_close(file);
-		if (!ok) return false;
-	}
+	if (slot < 0 || slot >= MAX_GUESTS) return false;
+	if (!guests_file_ready()) return false;
 	return file_write_block(GUESTS_FILENAME, &rec, (uint32_t)slot * sizeof(GuestRecord), sizeof(GuestRecord));
 }
 
@@ -70,17 +84,19 @@ void guests_touch(int slot, uint32_t now) {
 	guests_write(slot, rec);
 }
 
-int guests_add(const char* name, uint8_t level, uint32_t expires, char* code_out) {
+int guests_add(const char* name, uint8_t level, uint32_t expires, char* code_out, uint8_t kind) {
 	GuestRecord rec;
+	const bool token = kind == GUEST_KIND_TOKEN;
+	const int first = token ? GUEST_PEOPLE : 0, last = token ? MAX_GUESTS : GUEST_PEOPLE;
 	int slot = -1;
-	for (int i = 0; i < MAX_GUESTS; i++) {
+	for (int i = first; i < last; i++) {
 		if (!guests_read(i, rec)) { slot = i; break; }
 	}
 	if (slot < 0) return -1;
 	memset(&rec, 0, sizeof(rec));
-	rec.used = 1;
+	rec.used = token ? GUEST_KIND_TOKEN : GUEST_KIND_PERSON;
 	rec.level = level;
-	rec.expires = expires;
+	rec.expires = token ? 0 : expires;
 	static const char hex[] = "0123456789abcdef";
 	for (int i = 0; i < GUEST_CODE_LEN; i += 8) {
 		uint32_t r = guest_random();

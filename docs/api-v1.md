@@ -3,9 +3,9 @@
 A small JSON API for running and watching a ViriDrop controller and the devices paired with it.
 It sits beside the OpenSprinkler commands (`/ja`, `/cm`, `/cv`, …), which stay unchanged.
 
-Status (firmware 2.2.1(124)): steps 1 and 2 are in — reading (`/`, `status`, `zones`, `programs`,
-`devices`) and actions. Integration tokens (their own 4 slots and `/tokens`) and `history` come
-next; until then any guest code works as a token. Full design: the "ViriDrop API v1 spec" doc.
+Status (firmware 2.2.1(125)): steps 1–3 are in — reading (`/`, `status`, `zones`, `programs`,
+`devices`), actions, and integration tokens (`/tokens`, More › Integrations in the app). `history`
+comes next. Full design: the "ViriDrop API v1 spec" doc.
 
 Code: `api/api_v1.cpp` (handlers), `api/api_v1_util.cpp` (helpers). Tests: `make test-api-v1-util`
 and `tests/api_v1_contract.py` (both part of `make test-api`).
@@ -14,8 +14,10 @@ and `tests/api_v1_contract.py` (both part of `make test-api`).
 
 - Address: `http://<controller>/api/v1/<path>`; through the cloud,
   `https://cloud.viridrop.com/forward/v1/<remote key>/api/v1/<path>`.
-- Token: `Authorization: Bearer <32-hex code>` (or `?token=<code>`). Tokens are guest codes made in
-  the app (More › Give access). The owner password is not accepted.
+- Token: `Authorization: Bearer <32-hex code>` (or `?token=<code>`). Integration tokens are made in
+  the app (More › Integrations) or with `POST /api/v1/tokens`; they live in the guest table's own 4
+  slots (gid 8–11, `kind` 2 in `/jg`) and never expire. A Give access guest code (people, slots 0–7)
+  also works. The owner password is not accepted.
 - Levels: View (all reads), Run (plus run/stop/delay/pause), Full (plus controller on/off and
   program enable).
 - Reads are `GET`. Run-level actions are `POST`, or `GET` with `?do=1` added. Full-level actions
@@ -26,8 +28,9 @@ and `tests/api_v1_contract.py` (both part of `make test-api`).
 - Replies are JSON with `ok`. Errors: `{"ok":false,"error":{"code":"…","message":"…"}}` with HTTP
   400 `bad_parameter`, 401 `no_token`/`bad_token`, 403 `level_too_low`, 404 `not_found`/
   `zone_not_found`/`program_not_found`/`device_not_found`, 405 `use_get`/`use_post`, 409
-  `controller_off`/`already_running`/`not_running`/`not_possible`, 429 `rate_limited` (with
-  `Retry-After`), 501 `not_implemented`, 500 `internal`.
+  `controller_off`/`already_running`/`not_running`/`not_possible`/`tokens_full`, 429 `rate_limited`
+  (with `Retry-After`), 501 `not_implemented`, 500 `internal`; also 400 `bad_json` and 404
+  `token_not_found`. Every error and alert carries a plain-language `message`.
 - Times: ISO 8601 with the controller's offset; `status` also has `now_unix`. Durations in
   seconds; actions also take `minutes`. Measurements carry both units (`{"f":…,"c":…}`,
   `{"in":…,"mm":…}`, `{"gpm":…,"lpm":…}`).
@@ -56,6 +59,9 @@ and `tests/api_v1_contract.py` (both part of `make test-api`).
 | `POST /api/v1/controller` | Full | `enabled`: true/false |
 | `GET /api/v1/devices` | View | Paired devices (rain gauge `rg`, chargers `chg-xxxxxx`) with readings |
 | `GET /api/v1/devices/{id}` | View | One device, with firmware and settings |
+| `GET /api/v1/tokens` | Full | Integration tokens: `[{id,name,level,last_used}]` (never the code) and `free` |
+| `POST /api/v1/tokens` | Full | `name` (≤ 24), `level` view/run/full (not above the caller's); replies the `token` once; 409 `tokens_full` |
+| `POST /api/v1/tokens/{id}/delete` | Full | Integration tokens only; it stops working at once |
 
 ## /status
 
@@ -67,7 +73,8 @@ use, programs or the device list change (checked at most every 10 s). Other fiel
 `seasonal`), `running [{zone,name,remaining_s,total_s,program}]`, `queued [{zone,name,seconds,program}]`,
 `next_run {program,name,at}` (next scheduled start in 7 days; a rain delay may still skip it),
 `sensors [{input,type,active}|{input,type:"flow",flowing,rate}]`, `devices` (summary) and
-`alerts [{code,…}]` (`overcurrent`, `weather_failed`, `device_offline`, `device_battery_low`).
+`alerts [{code,…,message}]` (`overcurrent`, `weather_failed` with the weather `error` number,
+`device_offline`, `device_battery_low`); `message` says in plain words what is wrong and what to do.
 
 `program` is the program number for scheduled runs. A program started by hand is queued as a
 one-off run, so its zones show `"program": null`.

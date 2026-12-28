@@ -165,7 +165,7 @@ def main():
         st, _, js = c.post("/api/v1/status", token=view, body={})
         check(st == 405 and js["error"]["code"] == "use_get", "POST on a read")
         st, _, js = c.get("/api/v1/history", token=view)
-        check(st == 501 and js["error"]["code"] == "not_implemented", "history later")
+        check(st == 501 and js["error"]["code"] == "not_implemented" and js["error"]["message"], "history later")
         st, _, js = c.get("/api/v1/nope", token=view)
         check(st == 404 and js["error"]["code"] == "not_found", "unknown path")
 
@@ -327,6 +327,61 @@ def main():
         check(10 <= results.count(200) <= 11 and results[-1] == 429, f"action limit {results}")
         time.sleep(1)
         c.post("/api/v1/stop", token=run)
+
+        # ---- integration tokens (step 3) ------------------------------------------------------------
+        st, _, js = c.get("/api/v1/tokens", token=run)
+        check(st == 403, "tokens need Full")
+        st, _, js = c.get("/api/v1/tokens", token=full)
+        check(st == 200 and js["tokens"] == [] and js["free"] == 4, f"no tokens yet {js}")
+        st, _, js = c.post("/api/v1/tokens", token=full, body={"name": "RTI XP-8", "level": "run"})
+        check(st == 200 and js["id"] >= 8 and js["level"] == "run" and len(js["token"]) == 32, f"make token {st} {js}")
+        rti, rti_id = js["token"], js["id"]
+        st, _, js = c.get("/api/v1/status", token=rti)
+        check(st == 200, "new token works")
+        st, _, js = c.post("/api/v1/zones/1/run", token=rti, body={"seconds": 5})
+        check(st == 200, "run token can run")
+        c.post("/api/v1/stop", token=rti)
+        st, _, js = c.post("/api/v1/controller", token=rti, body={"enabled": True})
+        check(st == 403, "run token can't turn the controller off/on")
+        st, _, js = c.get("/api/v1/tokens", token=full)
+        check([t["name"] for t in js["tokens"]] == ["RTI XP-8"] and js["tokens"][0]["last_used"] and js["free"] == 3, f"token list {js}")
+        check("token" not in js["tokens"][0], "list never shows the code")
+        st, _, js = c.get("/api/v1/tokens?name=x&level=run&do=1", token=full)
+        check(st == 200 and "tokens" in js, "GET lists, never creates")
+        st, _, js = c.post("/api/v1/tokens", token=full, body={"level": "run"})
+        check(st == 400, "token needs a name")
+        st, _, js = c.post("/api/v1/tokens", token=full, body={"name": "x", "level": "boss"})
+        check(st == 400, "bad level")
+        st, _, js = c.post("/api/v1/tokens", token=full, body={"name": "y" * 25, "level": "view"})
+        check(st == 400, "name too long")
+        view_tok = c.post("/api/v1/tokens", token=full, body={"name": "Dashboard", "level": "view"})[2]["token"]
+        st, _, js = c.post("/api/v1/tokens", token=view_tok, body={"name": "z", "level": "view"})
+        check(st == 403, "view token can't make tokens")
+        c.post("/api/v1/tokens", token=full, body={"name": "HA", "level": "full"})
+        c.post("/api/v1/tokens", token=full, body={"name": "Shortcut", "level": "run"})
+        st, _, js = c.post("/api/v1/tokens", token=full, body={"name": "Fifth", "level": "view"})
+        check(st == 409 and js["error"]["code"] == "tokens_full", f"only 4 tokens {st} {js}")
+        # Owners see them in /jg with kind 2; people keep their own 8 slots.
+        jg = c.classic("jg")["guests"]
+        kinds = {g["name"]: g["kind"] for g in jg}
+        check(kinds.get("RTI XP-8") == 2 and kinds.get("View") == 1, f"/jg kinds {kinds}")
+        people = sum(1 for g in jg if g["kind"] == 1)
+        for i in range(8 - people):
+            check(c.classic("ga", name=f"Person {i}", lv=1)["result"] == 1, "fill people slots")
+        check(c.classic("ga", name="Ninth", lv=1)["result"] != 1, "people slots are full at 8")
+        r = c.classic("ga", name="Viatoken", lv=2, kind=2)
+        check(r["result"] != 1, "token slots full via /ga too")
+        # Deleting.
+        st, _, js = c.post(f"/api/v1/tokens/{rti_id}/delete", token=full)
+        check(st == 200 and js["deleted"] is True, f"delete token {js}")
+        st, _, js = c.get("/api/v1/status", token=rti)
+        check(st == 401, "deleted token refused")
+        st, _, js = c.post("/api/v1/tokens/0/delete", token=full)
+        check(st == 404 and js["error"]["code"] == "token_not_found", "people can't be deleted through /tokens")
+        st, _, js = c.get(f"/api/v1/tokens/{rti_id}/delete?do=1", token=full)
+        check(st == 405, "delete is POST only")
+        r = c.classic("ga", name="Viaga", lv=2, kind=2)
+        check(r["result"] == 1 and r["gid"] >= 8, f"/ga kind=2 makes a token {r}")
 
         # A deleted token stops working at once.
         guests = c.classic("jg")["guests"]
