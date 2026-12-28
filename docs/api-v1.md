@@ -3,13 +3,14 @@
 A small JSON API for running and watching a ViriDrop controller and the devices paired with it.
 It sits beside the OpenSprinkler commands (`/ja`, `/cm`, `/cv`, …), which stay unchanged.
 
-Status (firmware 2.2.1(126)): steps 1–4 are in — reading (`/`, `status`, `zones`, `programs`,
-`devices`), actions, integration tokens (`/tokens`, More › Integrations in the app), `history`,
-and status on MQTT. Step 5 (calls through cloud.viridrop.com) comes next. Full design: the
-"ViriDrop API v1 spec" doc.
+Status (firmware 2.2.1(127)): complete — reading (`/`, `status`, `zones`, `programs`, `devices`),
+actions, integration tokens (`/tokens`, More › Integrations in the app), `history`, status on MQTT,
+and the same calls through cloud.viridrop.com from outside the home. Full design: the "ViriDrop
+API v1 spec" doc.
 
 Code: `api/api_v1.cpp` (handlers), `api/api_v1_util.cpp` (helpers). Tests: `make test-api-v1-util`
-and `tests/api_v1_contract.py` (both part of `make test-api`).
+and `tests/api_v1_contract.py` (both part of `make test-api`); `tests/api_v1_relay_check.py` runs the
+calls through a local copy of the relay (needs Node; run it before moving the relay's pinned commit).
 
 ## Basics
 
@@ -109,3 +110,15 @@ controller also publishes, under its topic (default `viridrop`), not retained:
   reports.
 
 The OpenSprinkler MQTT messages (`<topic>/station/…`, `<topic>/availability`, …) are unchanged.
+
+## From outside the home (ViriDrop Cloud)
+When remote access is on (the controller is connected to cloud.viridrop.com), every call above also
+works at
+
+    https://cloud.viridrop.com/forward/v1/<remote access key>/api/v1/...
+
+with the same token, methods and bodies; the relay passes them through unchanged. This is what an
+Alexa or Google skill (which runs in Amazon's or Google's cloud, not in the home) and phones away
+from home use. The remote access key only finds the controller; the token is still checked on every
+call, and rate limits apply as on the home network. Remote access stays off while the factory
+password is set.

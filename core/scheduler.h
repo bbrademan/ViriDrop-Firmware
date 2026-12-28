@@ -33,6 +33,8 @@ RunAdmission manual_start_program(unsigned char pid, unsigned char uwt, unsigned
 bool scheduler_has_cycles();
 void scheduler_select_jobs();
 void scheduler_tick_stations(time_os_t now);
+/** One tick of station run-time keeping (defined in main.cpp; also used by API v1 right after a stop). */
+void process_station_queue(time_os_t curr_time);
 void scheduler_output_applied(uint8_t sid, time_os_t now);
 bool scheduler_queue_expired(const RuntimeQueueStruct& q, time_os_t now);
 bool scheduler_master_active(uint8_t master, time_os_t now);

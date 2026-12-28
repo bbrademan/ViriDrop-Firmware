@@ -891,6 +891,7 @@ void post_zone_stop(Ctx& c, int sid) {
 	snprintf(q, sizeof(q), "sid=%d&en=0", sid);
 	const uint8_t r = run_command(execute_manual_station, q);
 	if (r != HTML_SUCCESS) { fail_command(c, r); return; }
+	process_station_queue(os.now_tz());   // finish the stop now, so a zone started next goes straight on
 	head(c, 200);
 	bfill.emit_p(PSTR("{\"ok\":true,\"zone\":$D,\"stopped\":$S}"), sid + 1, z.running ? "true" : "false");
 }
@@ -985,6 +986,9 @@ void post_stop(Ctx& c) {
 		else if (z.queued) cleared[nc++] = sid + 1;
 	}
 	reset_all_stations();
+	// Finish the stop now (logged like any stop) rather than at the next one-second tick; otherwise
+	// a zone started straight after ("stop", then "run the back yard") waits for the stopped run's end.
+	process_station_queue(os.now_tz());
 	head(c, 200);
 	bfill.emit_p(PSTR("{\"ok\":true,\"stopped\":["));
 	for (int i = 0; i < ns; i++) bfill.emit_p(i ? PSTR(",$D") : PSTR("$D"), stopped[i]);

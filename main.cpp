@@ -770,6 +770,55 @@ static __attribute__((noinline)) RunAdmission admit_scheduled_program(
 }
 
 /** Main Loop */
+/**
+ * Station run-time keeping for one tick: starts and stops stations, drops finished queue entries
+ * and, when the queue empties, turns everything off. Called every second from do_loop, and right
+ * after a stop from ViriDrop API v1 so a zone started next isn't queued behind the stopped run.
+ */
+void process_station_queue(time_os_t curr_time) {
+	RuntimeQueueStruct *q;
+	if (os.status.program_busy){
+		scheduler_tick_stations(curr_time);
+
+		// finally, go through the queue again and clear up elements marked for removal
+		int qi;
+		for(qi=pd.nqueue-1;qi>=0;qi--) {
+			q=pd.queue+qi;
+			if(scheduler_queue_expired(*q, curr_time)) {
+				pd.dequeue(qi);
+			}
+		}
+
+		// process dynamic events
+		process_dynamic_events(curr_time);
+
+		scheduler_rebuild_reservations(curr_time);
+
+		// if the runtime queue is empty
+		// reset all stations
+		if (!pd.nqueue) {
+			// turn off all stations
+			os.clear_all_station_bits();
+			os.apply_all_station_bits();
+			pd.reset_runtime(false); // retain station cooldown after the final cycle
+			os.status.program_busy = 0; // reset program busy bit
+			pd.clear_pause(); // TODO: what if pause hasn't expired and a new program is scheduled to run?
+
+			// log flow sensor reading if flow sensor is used
+			if(os.iopts[IOPT_SENSOR1_TYPE]==SENSOR_TYPE_FLOW) {
+				write_log(LOGDATA_FLOWSENSE, curr_time);
+				notif.add(NOTIFY_FLOWSENSOR, flow_pulses_since(os.flowcount_log_start, flow_count));
+			}
+
+			// in case some options have changed while executing the program
+			os.status.mas = os.iopts[IOPT_MASTER_STATION]; // update master station
+			os.status.mas2= os.iopts[IOPT_MASTER_STATION_2]; // update master2 station
+			os.status.mas3= os.iopts[IOPT_MASTER_STATION_3]; // update master3 station
+			os.status.mas4= os.iopts[IOPT_MASTER_STATION_4]; // update master4 station
+		}
+	}//if_some_program_is_running
+}
+
 void do_loop()
 {
 	static uint32_t flowpoll_timeout = 0;
@@ -1140,7 +1189,6 @@ void do_loop()
 		// ====== Schedule program data ======
 		uint32_t curr_minute = curr_time / 60;
 		boolean match_found = false;
-		RuntimeQueueStruct *q;
 		// since the granularity of start time is minute
 		// we only need to check once every minute
 		if (curr_minute != last_minute) {
@@ -1192,48 +1240,7 @@ void do_loop()
 		}//if_check_current_minute
 
 		// ====== Run program data ======
-		// Check if a program is running currently
-		// If so, do station run-time keeping
-		if (os.status.program_busy){
-			scheduler_tick_stations(curr_time);
-
-			// finally, go through the queue again and clear up elements marked for removal
-			int qi;
-			for(qi=pd.nqueue-1;qi>=0;qi--) {
-				q=pd.queue+qi;
-				if(scheduler_queue_expired(*q, curr_time)) {
-					pd.dequeue(qi);
-				}
-			}
-
-			// process dynamic events
-			process_dynamic_events(curr_time);
-
-			scheduler_rebuild_reservations(curr_time);
-
-			// if the runtime queue is empty
-			// reset all stations
-			if (!pd.nqueue) {
-				// turn off all stations
-				os.clear_all_station_bits();
-				os.apply_all_station_bits();
-				pd.reset_runtime(false); // retain station cooldown after the final cycle
-				os.status.program_busy = 0; // reset program busy bit
-				pd.clear_pause(); // TODO: what if pause hasn't expired and a new program is scheduled to run?
-
-				// log flow sensor reading if flow sensor is used
-				if(os.iopts[IOPT_SENSOR1_TYPE]==SENSOR_TYPE_FLOW) {
-					write_log(LOGDATA_FLOWSENSE, curr_time);
-					notif.add(NOTIFY_FLOWSENSOR, flow_pulses_since(os.flowcount_log_start, flow_count));
-				}
-
-				// in case some options have changed while executing the program
-				os.status.mas = os.iopts[IOPT_MASTER_STATION]; // update master station
-				os.status.mas2= os.iopts[IOPT_MASTER_STATION_2]; // update master2 station
-				os.status.mas3= os.iopts[IOPT_MASTER_STATION_3]; // update master3 station
-				os.status.mas4= os.iopts[IOPT_MASTER_STATION_4]; // update master4 station
-			}
-		}//if_some_program_is_running
+		process_station_queue(curr_time);
 
 		// handle master
 		for (unsigned char mas = MASTER_1; mas < NUM_MASTER_ZONES; mas++) {

@@ -298,6 +298,24 @@ def main():
         check(st == 200 and 1 in js["stopped"] and 3 in js["cleared"], f"stop all {js}")
         wait_for(lambda: c.get("/api/v1/status", token=view)[2]["running"] == [], "everything to stop")
 
+        # A zone started right after a stop goes straight on (not queued behind the stopped run).
+        c.post("/api/v1/zones/1/run", token=run, body={"minutes": 5})
+        wait_for(zone1_running, "zone 1 to start again")
+        c.post("/api/v1/stop", token=run)
+        from datetime import datetime as _dt
+        def soon(js):   # starts within 3 s (the next tick, plus any station delay), not after the stopped run
+            return (_dt.fromisoformat(js["starts"]) - _dt.fromisoformat(c.get("/api/v1/status", token=view)[2]["now"])).total_seconds() <= 3
+        st, _, js = c.post("/api/v1/zones/2/run", token=run, body={"seconds": 30}, retry=False)
+        check(st == 200 and soon(js), f"zone 2 starts at once after stop all {js}")
+        time.sleep(0.6)
+        c.post("/api/v1/zones/2/stop", token=run, retry=False)
+        time.sleep(0.6)
+        st, _, js = c.post("/api/v1/zones/3/run", token=run, body={"seconds": 30}, retry=False)
+        check(st == 200 and soon(js), f"zone 3 starts at once after a zone stop {js}")
+        time.sleep(0.6)
+        c.post("/api/v1/stop", token=run, retry=False)
+        wait_for(lambda: c.get("/api/v1/status", token=view)[2]["running"] == [], "everything to stop again")
+
         # queue=false starts now, ahead of anything else.
         c.post("/api/v1/zones/1/run", token=run, body={"minutes": 1})
         st, _, js = c.post("/api/v1/zones/2/run", token=run, body={"minutes": 1, "queue": False})
@@ -470,6 +488,7 @@ def main():
         check(e["source"] in ("manual", "run_once", "program") and ("program" in e), f"run source {e}")
         check(any(x["zone"] == 1 and x["source"] == "manual" and x["program"] is None for x in h["entries"]),
               "a manual zone 1 run is listed")
+        check(any(x["zone"] == 2 and x["seconds"] < 30 for x in h["entries"]), "a run cut short by stop is still logged")
         ends = [ts(x["end"]) for x in h["entries"]]
         check(ends == sorted(ends, reverse=True), "newest first")
         st, _, one = c.get("/api/v1/history?type=run&limit=1", token=view)
