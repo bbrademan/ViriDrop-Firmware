@@ -1121,6 +1121,7 @@ struct HistCollect {
 	uint32_t cap, count, next;
 	uint8_t types;
 	uint32_t total;
+	uint32_t wl_time, wl_value;   // last water level kept, to drop exact repeats the log sometimes holds
 };
 
 bool hist_visit(const SprinklerLogRecord& r, bool live, void* opaque) {
@@ -1128,6 +1129,11 @@ bool hist_visit(const SprinklerLogRecord& r, bool live, void* opaque) {
 	if (!live) return true;
 	const uint8_t t = hist_type_of(r);
 	if (!t || !(t & h.types)) return true;
+	if (t == HT_WATER_LEVEL) {
+		if (r.timestamp == h.wl_time && r.value == h.wl_value) return true;
+		h.wl_time = r.timestamp;
+		h.wl_value = r.value;
+	}
 	h.total++;
 	h.ring[h.next] = r;
 	h.next = (h.next + 1) % h.cap;
@@ -1236,7 +1242,7 @@ void get_history(Ctx& c) {
 	}
 	SprinklerLogRecord* ring = new SprinklerLogRecord[limit];
 	if (!ring) { fail(c, 500, "internal", "Not enough memory for that many entries; ask for fewer."); return; }
-	HistCollect h = {ring, limit, 0, 0, types, 0};
+	HistCollect h = {ring, limit, 0, 0, types, 0, 0, 0};
 	SprinklerLogCursor next = {};
 	uint32_t scanned = 0;
 	bool done = false;

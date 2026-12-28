@@ -96,7 +96,8 @@ Entries (times are local, like everywhere in v1):
   by hand); with a flow sensor also `rate {gpm,lpm}` and `volume {gal,l}`.
 - `rain_delay`: `start`, `end`, `seconds`.
 - `sensor`: `input` (1 or 2), `sensor` (rain, soil, …), `start`, `end`, `seconds` it was on.
-- `water_level`: `at`, `percent` (the weather adjustment that day).
+- `water_level`: `at`, `percent`: the weather adjustment each time the weather was checked
+  (about every 6 hours); exact repeats in the log are left out.
 - `flow`: `start`, `end`, `seconds`, `volume {gal,l}` (whole-run flow reading).
 
 ## MQTT
