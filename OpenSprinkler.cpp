@@ -872,8 +872,11 @@ void OpenSprinkler::begin() {
 	}
 	gpio_set_main_expander(drio);
 	if(drio->type == IOEXP_TYPE_9555) {
-		drio->i2c_write(NXP_CONFIG_REG, is_viridrop ? osboard::VIRIDROP_IO_CONFIG : osboard::OS40_IO_CONFIG);
+		// Output levels first, then directions: a PCA9555's output register powers up as all 1s, so
+		// making the pins outputs first switches every zone on for a moment (enough to fire a triac
+		// for up to half an AC cycle; the valves click at power-up).
 		drio->i2c_write(NXP_OUTPUT_REG, is_viridrop ? osboard::VIRIDROP_IO_OUTPUT : osboard::OS40_IO_OUTPUT);
+		drio->i2c_write(NXP_CONFIG_REG, is_viridrop ? osboard::VIRIDROP_IO_CONFIG : osboard::OS40_IO_CONFIG);
 	}
 	if (is_viridrop) {
 		pinMode(osboard::VIRIDROP_STATUS_LED_PIN, OUTPUT);
@@ -3591,6 +3594,9 @@ void OpenSprinkler::detect_expanders() {
 		if(expanders[i]!=NULL) delete expanders[i];
 		if(type==IOEXP_TYPE_9555) {
 			expanders[i] = new PCA9555(address);
+			// All off before becoming outputs (the output register powers up as all 1s, so the
+			// other order turns every zone on this expander on until the first station update).
+			expanders[i]->i2c_write(NXP_OUTPUT_REG, 0);
 			expanders[i]->i2c_write(NXP_CONFIG_REG, 0); // set all channels to output
 		} else if(type==IOEXP_TYPE_8575){
 			expanders[i] = new PCF8575(address);

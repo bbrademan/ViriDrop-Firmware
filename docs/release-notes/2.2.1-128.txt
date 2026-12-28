@@ -1,0 +1,26 @@
+ViriDrop 2.2.1 (128)
+
+Includes everything from 124 to 127, which were not published on their own.
+
+- Fixed: valves could click on for a moment when the controller powered up or restarted.
+  The zone outputs are now set to off before they are switched on as outputs.
+- New: ViriDrop API v1, a simple JSON API at http://<controller>/api/v1/ for home automation
+  systems (RTI, Home Assistant), Siri Shortcuts and scripts. It reads the controller's status,
+  zones, programs, history and paired devices (rain gauge, chargers), and runs and stops zones
+  and programs, sets a rain delay or pause, and turns the controller on or off. Errors and
+  alerts explain themselves in plain words. See docs/api-v1.md.
+- Integration tokens: up to 4 tokens for home automation systems and scripts, in their own
+  slots, so they never use up the 8 places for people in Give access. Make, copy and delete
+  them in the app under More > Integrations.
+- API v1 works from outside the home too, through ViriDrop Cloud (remote access), with the
+  same tokens.
+- API v1 history lists past zone runs (how long, which program, and how much water with a
+  flow sensor), rain delays, sensor events and the weather level, for up to 30 days at a time.
+- With MQTT turned on, the controller publishes its full status on viridrop/api/status
+  whenever something changes, and each paired device's reading on viridrop/device/<id>.
+  MQTT messages up to 2 KB now go through (the limit was 256 bytes).
+- Fixed: after stopping, a zone started straight away now starts at once instead of waiting
+  until the stopped run would have ended.
+- Fixed: the Copy buttons in the app (tokens, share links) now work on the controller's own
+  page.
+- The OpenSprinkler commands are unchanged; anything that uses them works as before.
