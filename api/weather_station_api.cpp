@@ -7,7 +7,8 @@
  *                  "rain":{"today":12,"h24":30,"d7":145},"hourly":[...48 values, oldest first...],  (1/100 in)
  *                  "skip":{"on":1,"in":25,"h":24,"last":T},
  *                  "link":{"srssi":-88,"rssi":-52,"fw":2,"good":1234,"bad":56,"reports":40}}
- *                  online = heard in the last 2 minutes; readings are null until the first report since
+ *                  online = a reading in the last 2 minutes; bseen/bonline = the bridge heard at all (it checks in
+ *                  every minute before it hears its sensor); readings are null until the first report since
  *                  the controller started (they are not saved), or when the sensor doesn't send them.
  *   /cwx?pw=x&en=1          turn the weather station option on (0 = off; pairing and history are kept)
  *        &unpair=1          forget the bridge (the next one heard while the option is on is taken)
@@ -49,12 +50,13 @@ void server_json_weather_station(OTF_PARAMS_DEF) {
 	const uint32_t now = (uint32_t)os.now_tz();
 	const bool got = r.seen != 0;
 	const bool online = got && now - r.seen <= 120;
+	const bool bonline = r.bridge_seen && now - r.bridge_seen <= 150;
 	const uint16_t h = got ? r.have : 0;
 	begin_response(res);
 	print_header(OTF_PARAMS);
-	bfill.emit_p(PSTR("{\"en\":$D,\"listen\":$D,\"paired\":$D,\"mac\":\"$X:$X:$X:$X:$X:$X\",\"now\":$L,\"seen\":$L,\"online\":$D,\"age\":$D,"),
+	bfill.emit_p(PSTR("{\"en\":$D,\"listen\":$D,\"paired\":$D,\"mac\":\"$X:$X:$X:$X:$X:$X\",\"now\":$L,\"seen\":$L,\"bseen\":$L,\"online\":$D,\"bonline\":$D,\"age\":$D,"),
 		s.enabled, rain_gauge_listening() ? 1 : 0, s.paired, s.mac[0], s.mac[1], s.mac[2], s.mac[3], s.mac[4], s.mac[5],
-		now, r.seen, online ? 1 : 0, r.age_s);
+		now, r.seen, r.bridge_seen, online ? 1 : 0, bonline ? 1 : 0, r.age_s);
 	bfill.emit_p(PSTR("\"model\":$D,\"id\":$D,\"flags\":$D,\"have\":$D,"), r.model, s.sensor_id, r.flags, h);
 	field_signed("temp", h & VDRG_WXH_TEMP, r.temp_c100);
 	field("hum", h & VDRG_WXH_HUM, r.humidity);

@@ -15,6 +15,7 @@
 /** The latest reading (RAM only; seen == 0 = none since the controller started). */
 struct WxReading {
 	uint32_t seen;          // controller time the bridge sent it (os.now_tz)
+	uint32_t bridge_seen;   // last time the bridge was heard at all (also check-ins without a reading)
 	uint16_t age_s;         // how old the reading already was at the bridge
 	uint16_t have;          // VDRG_WXH_*
 	uint8_t  model, flags;  // VDRG_WX_*, VDRG_WXF_*

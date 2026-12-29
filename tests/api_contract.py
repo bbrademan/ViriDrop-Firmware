@@ -1163,9 +1163,9 @@ def check_rain_gauge(server):
 def check_weather_station(server):
     """ViriDrop optional weather station: off by default, settings validated, guests can read but not change."""
     data = server.get_json("jwx")
-    require_keys("/jwx", data, ["en", "listen", "paired", "mac", "now", "seen", "online", "age", "model", "id",
+    require_keys("/jwx", data, ["en", "listen", "paired", "mac", "now", "seen", "bseen", "online", "bonline", "age", "model", "id",
                                 "temp", "hum", "wind", "gust", "dir", "uv", "lux", "hpa", "rain", "hourly", "skip", "link"])
-    assert data["en"] == 0 and data["paired"] == 0 and data["online"] == 0 and data["seen"] == 0, data
+    assert data["en"] == 0 and data["paired"] == 0 and data["online"] == 0 and data["seen"] == 0 and data["bonline"] == 0, data
     assert data["temp"] is None and data["wind"] is None and data["hpa"] is None, data
     require_keys("/jwx rain", data["rain"], ["today", "h24", "d7"])
     assert len(data["hourly"]) == 48, len(data["hourly"])

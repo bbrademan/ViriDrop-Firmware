@@ -167,6 +167,7 @@ typedef struct __attribute__((packed)) {
 // vdrg_wx_report_t.flags
 #define VDRG_WXF_LOW_BATT   0x01    // the sensor says its battery is low
 #define VDRG_WXF_STALE      0x02    // no new reading for a while: this repeats the last one (see age_s)
+#define VDRG_WXF_NO_SENSOR  0x04    // the bridge hasn't heard its sensor yet: a check-in with no readings
 
 typedef struct __attribute__((packed)) {
     vdrg_hdr_t h;

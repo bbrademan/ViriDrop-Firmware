@@ -56,7 +56,13 @@ bool weather_station_on_report(const uint8_t mac[6], int8_t rssi, const uint8_t*
 		return false;                                  // someone else's bridge: stay quiet
 	}
 	const uint32_t now = (uint32_t)os.now_tz();
+	if (m->flags & VDRG_WXF_NO_SENSOR) {               // a check-in: the bridge is here but has no reading yet
+		r.bridge_seen = now; r.bridge_rssi = rssi; r.fw = m->fw; r.good = m->good; r.bad = m->bad;
+		if (r.reports < 0xFFFF) r.reports++;
+		return true;
+	}
 	r.seen = now;
+	r.bridge_seen = now;
 	r.age_s = m->age_s; r.have = m->have; r.model = m->model; r.flags = m->flags;
 	r.temp_c100 = m->temp_c100; r.humidity = m->humidity; r.uvi = m->uvi;
 	r.wind_cms = m->wind_cms; r.gust_cms = m->gust_cms; r.wind_dir = m->wind_dir;
