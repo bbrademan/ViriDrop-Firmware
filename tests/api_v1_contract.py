@@ -523,6 +523,42 @@ def main():
             c.classic("co", mqtt=json.dumps({"en": 0, "host": "", "port": 1883, "user": "", "pass": "", "pubt": "", "subt": ""}))
             broker.close()
 
+        # ---- weather station (2.2.1(129)): a pretend bridge report (test builds only) ----
+        check(c.get("/api/v1/devices/wx", token=view)[0] == 404, "no weather station yet")
+        check(c.classic("cwx", en=1, wdon=1, wdmph=15, frzon=1, frzf=37)["result"] == 1, "turn the station on")
+        check(c.classic("cwx", sim=1, nos=1)["result"] == 1, "bridge checks in without a reading")
+        st_, _, sj = c.get("/api/v1/status", token=view)
+        wxd = [d for d in sj["devices"] if d["id"] == "wx"]
+        check(wxd and wxd[0]["online"] is False and wxd[0]["temperature"] is None, f"station listed, no reading yet {wxd}")
+        check(any(a["code"] == "sensor_not_heard" and a["message"] for a in sj["alerts"]), "alert: sensor not heard")
+        check(c.classic("cwx", sim=1, t=1540, w=134, rc=13194)["result"] == 1, "first reading")
+        check(c.classic("cwx", sim=1, t=1540, w=134, rc=13206, lb=1)["result"] == 1, "rain since, battery low")
+        st_, _, d = c.get("/api/v1/devices/wx", token=view)
+        dv = d["device"]
+        check(st_ == 200 and dv["type"] == "weather_station" and dv["online"] and dv["readings"]["temperature"]["f"] == 59.7, f"station device {dv}")
+        rd = dv["readings"]
+        check(rd["humidity_percent"] == 42 and rd["wind"]["mph"] == 3.0 and rd["wind_from"]["compass"] == "NNW", f"readings {rd}")
+        check(rd["pressure"]["inhg"] == 29.92 and rd["rain_24h"]["in"] == 0.12 and rd["uv_index"] == 2, f"pressure and rain {rd}")
+        check(dv["sensor"]["model"] == "Ecowitt WS69" and dv["sensor"]["id"] == 36, f"sensor {dv['sensor']}")
+        check(dv["pause_when_windy"] == {"on": True, "mph": 15, "last_set": None}, f"wind rule {dv['pause_when_windy']}")
+        st_, _, sj = c.get("/api/v1/status", token=view)
+        check(not any(a.get("device") == "wx" and a["code"] == "sensor_not_heard" for a in sj["alerts"]), "sensor heard now")
+        check(any(a.get("device") == "wx" and a["code"] == "device_battery_low" for a in sj["alerts"]), "battery low alert")
+        check(any(x["id"] == "wx" for x in c.get("/api/v1/devices", token=view)[2]["devices"]), "listed in /devices")
+        # windy -> rain delay of about an hour
+        c.post("/api/v1/rain-delay", token=run, body={"hours": 0})
+        check(c.classic("cwx", sim=1, t=1540, w=900, rc=13206)["result"] == 1, "windy reading")
+        st_, _, sj = c.get("/api/v1/status", token=view)
+        check(sj["rain_delay"] is not None, f"windy pauses watering {sj['rain_delay']}")
+        w = c.classic("jwx")
+        check(w["rules"]["wind"]["last"] > 0, "windy pause recorded")
+        c.post("/api/v1/rain-delay", token=run, body={"hours": 0})
+        check(c.classic("cwx", sim=1, t=-200, w=0, rc=13206)["result"] == 1, "freezing reading")
+        check(c.get("/api/v1/status", token=view)[2]["rain_delay"] is not None, "freezing pauses watering")
+        check(c.classic("jwx")["rules"]["freeze"]["last"] > 0, "freeze pause recorded")
+        c.post("/api/v1/rain-delay", token=run, body={"hours": 0})
+        check(c.classic("cwx", en=0, unpair=1, wdon=0, frzon=0)["result"] == 1, "station off again")
+
         # A deleted token stops working at once.
         guests = c.classic("jg")["guests"]
         gid = [g["gid"] for g in guests if g["name"] == "View"][0]

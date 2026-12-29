@@ -16,6 +16,7 @@
 #include "platform/clock.h"
 #include "services/guests.h"
 #include "services/rain_gauge.h"
+#include "services/weather_station.h"
 #include "services/vdrg_protocol.h"
 #include "services/weather.h"
 #include "services/mqtt.h"
@@ -442,6 +443,13 @@ const char* weather_method_name() {
 }
 
 bool gauge_present() { const RainGaugeStore& s = rain_gauge_store(); return s.enabled && s.paired; }
+bool station_present() { const WeatherStationStore& s = weather_station_store(); return s.enabled && s.paired; }
+bool station_online(uint32_t now) { const WxReading& r = weather_station_reading(); return r.seen && now - r.seen <= 120; }
+bool bridge_online(uint32_t now) { const WxReading& r = weather_station_reading(); return r.bridge_seen && now - r.bridge_seen <= 150; }
+const char* compass16(uint16_t deg) {
+	static const char* const d[] = {"N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"};
+	return d[((uint32_t)(deg % 360) * 10 + 112) / 225 % 16];
+}
 
 bool gauge_online(uint32_t now) {
 	const RainGaugeStore& s = rain_gauge_store();
@@ -541,6 +549,10 @@ uint32_t state_hash(uint32_t now) {
 	}
 	const RainGaugeStore& g = rain_gauge_store();
 	if (gauge_present()) h = v1::fnv_u32(v1::fnv_u32(h, g.last_seen), gauge_online(now));
+	if (station_present()) {
+		const WxReading& w = weather_station_reading();
+		h = v1::fnv_u32(v1::fnv_u32(v1::fnv_u32(h, w.seen), station_online(now)), w.flags);
+	}
 	const RgCharger* ch = rain_gauge_chargers();
 	for (int i = 0; i < RG_MAX_CHARGERS; i++) if (ch[i].used) h = v1::fnv_u32(v1::fnv_u32(h, ch[i].seen), ch[i].state);
 	return h;
@@ -626,6 +638,13 @@ void emit_status(uint32_t now, uint32_t rev) {
 			gauge_online(now) ? "true" : "false", g.vbat_mv ? v1::li_ion_percent(g.vbat_mv) : 0);
 		comma = true;
 	}
+	if (station_present()) {
+		const WxReading& w = weather_station_reading();
+		bfill.emit_p(PSTR("$S{\"id\":\"wx\",\"type\":\"weather_station\",\"online\":$S,"), comma ? "," : "", station_online(now) ? "true" : "false");
+		emit_temp("temperature", w.seen && (w.have & VDRG_WXH_TEMP) ? w.temp_c100 : (int16_t)VDRG_TEMP_NONE);
+		bfill.emit_p(PSTR("}"));
+		comma = true;
+	}
 	char id[16];
 	for (int i = 0; i < RG_MAX_CHARGERS; i++) {
 		if (!ch[i].used) continue;
@@ -665,6 +684,20 @@ void emit_status(uint32_t now, uint32_t rev) {
 		snprintf(msg, sizeof(msg), "The rain gauge battery is low (%d%%). Charge or replace its 18650 cell soon.", v1::li_ion_percent(g.vbat_mv));
 		bfill.emit_p(PSTR("$S{\"code\":\"device_battery_low\",\"device\":\"rg\",\"message\":\"$S\"}"), comma ? "," : "", msg);
 		comma = true;
+	}
+	if (station_present()) {
+		const WxReading& w = weather_station_reading();
+		if (!bridge_online(now)) {
+			bfill.emit_p(PSTR("$S{\"code\":\"device_offline\",\"device\":\"wx\",\"message\":\"The controller hasn't heard the weather bridge for a few minutes. Check that it is plugged in and within range of the controller.\"}"), comma ? "," : "");
+			comma = true;
+		} else if (!station_online(now)) {
+			bfill.emit_p(PSTR("$S{\"code\":\"sensor_not_heard\",\"device\":\"wx\",\"message\":\"The weather bridge is connected but hasn't heard the outdoor sensor lately. Move the bridge closer to the sensor, or check the sensor's batteries.\"}"), comma ? "," : "");
+			comma = true;
+		}
+		if (w.seen && (w.flags & VDRG_WXF_LOW_BATT)) {
+			bfill.emit_p(PSTR("$S{\"code\":\"device_battery_low\",\"device\":\"wx\",\"message\":\"The outdoor weather sensor's battery is low. Replace its batteries soon.\"}"), comma ? "," : "");
+			comma = true;
+		}
 	}
 	bfill.emit_p(PSTR("]}"));
 }
@@ -783,6 +816,54 @@ void emit_gauge(uint32_t now, bool detail) {
 	bfill.emit_p(PSTR("}"));
 }
 
+void emit_station(uint32_t now, bool detail) {
+	const WeatherStationStore& s = weather_station_store();
+	const WxReading& w = weather_station_reading();
+	const uint16_t have = w.seen ? w.have : 0;
+	bfill.emit_p(PSTR("{\"id\":\"wx\",\"type\":\"weather_station\",\"name\":\"Weather station\",\"online\":$S,\"bridge_online\":$S,"),
+		station_online(now) ? "true" : "false", bridge_online(now) ? "true" : "false");
+	emit_time("last_report", w.seen);
+	bfill.emit_p(PSTR(",\"signal_dbm\":$D,\"battery_low\":$S,\"readings\":{"), (int)w.bridge_rssi, (w.flags & VDRG_WXF_LOW_BATT) ? "true" : "false");
+	emit_temp("temperature", (have & VDRG_WXH_TEMP) ? w.temp_c100 : (int16_t)VDRG_TEMP_NONE);
+	if (have & VDRG_WXH_HUM) bfill.emit_p(PSTR(",\"humidity_percent\":$D"), w.humidity);
+	else bfill.emit_p(PSTR(",\"humidity_percent\":null"));
+	auto speed = [&](const char* key, bool has, uint16_t cms) {
+		if (has) bfill.emit_p(PSTR(",\"$S\":{\"mph\":$E,\"kmh\":$E}"), key, round1(cms * 0.0223694), round1(cms * 0.036));
+		else bfill.emit_p(PSTR(",\"$S\":null"), key);
+	};
+	speed("wind", have & VDRG_WXH_WIND, w.wind_cms);
+	speed("gust", have & VDRG_WXH_GUST, w.gust_cms);
+	if (have & VDRG_WXH_DIR) bfill.emit_p(PSTR(",\"wind_from\":{\"degrees\":$D,\"compass\":\"$S\"}"), w.wind_dir, compass16(w.wind_dir));
+	else bfill.emit_p(PSTR(",\"wind_from\":null"));
+	if (have & VDRG_WXH_UV) bfill.emit_p(PSTR(",\"uv_index\":$D"), w.uvi); else bfill.emit_p(PSTR(",\"uv_index\":null"));
+	if (have & VDRG_WXH_LIGHT) bfill.emit_p(PSTR(",\"light_lux\":$L"), w.light_lux); else bfill.emit_p(PSTR(",\"light_lux\":null"));
+	if (have & VDRG_WXH_PRESSURE) bfill.emit_p(PSTR(",\"pressure\":{\"inhg\":$E,\"hpa\":$E}"), round2(w.pressure_hpa10 * 0.002953), round1(w.pressure_hpa10 / 10.0));
+	else bfill.emit_p(PSTR(",\"pressure\":null"));
+	bfill.emit_p(PSTR(","));
+	emit_rain("rain_today", wx_rain_today_x100(s, now));
+	bfill.emit_p(PSTR(","));
+	emit_rain("rain_last_hour", rg_x100(s.rain, rg_tips_last_hours(s.rain, now, 1)));
+	bfill.emit_p(PSTR(","));
+	emit_rain("rain_24h", wx_rain_24h_x100(s, now));
+	bfill.emit_p(PSTR(","));
+	emit_rain("rain_7d", wx_rain_7d_x100(s, now));
+	bfill.emit_p(PSTR("}"));
+	if (detail) {
+		bfill.emit_p(PSTR(",\"firmware\":$D,\"sensor\":{\"model\":\"$S\",\"id\":$D,\"signal_dbm\":$D,\"packets_good\":$D,\"packets_bad\":$D},"),
+			w.fw, w.model == VDRG_WX_WS69 ? "Ecowitt WS69" : w.model == VDRG_WX_WH65 ? "Ecowitt WH65" : "Ecowitt", s.sensor_id, (int)w.sensor_rssi, w.good, w.bad);
+		bfill.emit_p(PSTR("\"skip\":{\"on\":$S,"), s.rain.skip_on ? "true" : "false");
+		emit_rain("rain", s.rain.skip_x100);
+		bfill.emit_p(PSTR(",\"delay_hours\":$D,"), s.rain.skip_hours);
+		emit_time("last_set", s.rain.last_delay_set);
+		bfill.emit_p(PSTR("},\"pause_when_windy\":{\"on\":$S,\"mph\":$D,"), s.wind_on ? "true" : "false", s.wind_mph);
+		emit_time("last_set", s.last_wind_set);
+		bfill.emit_p(PSTR("},\"pause_when_freezing\":{\"on\":$S,\"f\":$D,"), s.freeze_on ? "true" : "false", (int)s.freeze_f);
+		emit_time("last_set", s.last_freeze_set);
+		bfill.emit_p(PSTR("}"));
+	}
+	bfill.emit_p(PSTR("}"));
+}
+
 void emit_charger(const RgCharger& x, uint32_t now, bool detail) {
 	char id[16];
 	charger_id(x, id);
@@ -810,6 +891,7 @@ void get_devices(Ctx& c) {
 	bfill.emit_p(PSTR("{\"ok\":true,\"devices\":["));
 	bool comma = false;
 	if (gauge_present()) { emit_gauge(now, false); comma = true; }
+	if (station_present()) { if (comma) bfill.emit_p(PSTR(",")); emit_station(now, false); comma = true; }
 	const RgCharger* ch = rain_gauge_chargers();
 	for (int i = 0; i < RG_MAX_CHARGERS; i++) {
 		if (!ch[i].used) continue;
@@ -826,6 +908,13 @@ void get_device(Ctx& c, const char* id) {
 		head(c, 200);
 		bfill.emit_p(PSTR("{\"ok\":true,\"device\":"));
 		emit_gauge(now, true);
+		bfill.emit_p(PSTR("}"));
+		return;
+	}
+	if (!strcmp(id, "wx") && station_present()) {
+		head(c, 200);
+		bfill.emit_p(PSTR("{\"ok\":true,\"device\":"));
+		emit_station(now, true);
 		bfill.emit_p(PSTR("}"));
 		return;
 	}
@@ -1387,6 +1476,7 @@ template <typename F> void publish_json(const char* topic, F emit) {
 }
 
 uint32_t mqtt_gauge_seen = 0;
+uint32_t mqtt_station_seen = 0;
 uint32_t mqtt_charger_seen[RG_MAX_CHARGERS] = {};
 uint32_t mqtt_status_rev = 0;
 uint32_t mqtt_status_ms = 0;
@@ -1413,6 +1503,11 @@ void api_v1_loop() {
 	if (gauge_present() && g.last_seen && g.last_seen != mqtt_gauge_seen) {
 		mqtt_gauge_seen = g.last_seen;
 		publish_json("device/rg", [&] { emit_gauge(now, false); });
+	}
+	const WxReading& wr = weather_station_reading();
+	if (station_present() && wr.seen && wr.seen != mqtt_station_seen) {
+		mqtt_station_seen = wr.seen;
+		publish_json("device/wx", [&] { emit_station(now, false); });
 	}
 	const RgCharger* ch = rain_gauge_chargers();
 	for (int i = 0; i < RG_MAX_CHARGERS; i++) {

@@ -3,7 +3,7 @@
 A small JSON API for running and watching a ViriDrop controller and the devices paired with it.
 It sits beside the OpenSprinkler commands (`/ja`, `/cm`, `/cv`, …), which stay unchanged.
 
-Status (firmware 2.2.1(127)): complete — reading (`/`, `status`, `zones`, `programs`, `devices`),
+Status (firmware 2.2.1(129)): complete — reading (`/`, `status`, `zones`, `programs`, `devices`),
 actions, integration tokens (`/tokens`, More › Integrations in the app), `history`, status on MQTT,
 and the same calls through cloud.viridrop.com from outside the home. Full design: the "ViriDrop
 API v1 spec" doc.
@@ -59,7 +59,7 @@ calls through a local copy of the relay (needs Node; run it before moving the re
 | `POST /api/v1/rain-delay` | Run | `hours` 1–720; 0 cancels |
 | `POST /api/v1/pause` | Run | `minutes` up to 720; 0 resumes |
 | `POST /api/v1/controller` | Full | `enabled`: true/false |
-| `GET /api/v1/devices` | View | Paired devices (rain gauge `rg`, chargers `chg-xxxxxx`) with readings |
+| `GET /api/v1/devices` | View | Paired devices (rain gauge `rg`, weather station `wx`, chargers `chg-xxxxxx`) with readings |
 | `GET /api/v1/devices/{id}` | View | One device, with firmware and settings |
 | `GET /api/v1/tokens` | Full | Integration tokens: `[{id,name,level,last_used}]` (never the code) and `free` |
 | `POST /api/v1/tokens` | Full | `name` (≤ 24), `level` view/run/full (not above the caller's); replies the `token` once; 409 `tokens_full` |
@@ -106,7 +106,7 @@ When MQTT is on (the MQTT settings in the classic app, or the `mqtt` option), th
 controller also publishes, under its topic (default `viridrop`), not retained:
 - `<topic>/api/status`: the same JSON as `GET /api/v1/status`, whenever `rev` changes, and again
   every 10 minutes so late subscribers catch up.
-- `<topic>/device/<id>` (`rg`, `chg-xxxxxx`): a device's entry from `/devices` each time it
+- `<topic>/device/<id>` (`rg`, `wx`, `chg-xxxxxx`): a device's entry from `/devices` each time it
   reports.
 
 The OpenSprinkler MQTT messages (`<topic>/station/…`, `<topic>/availability`, …) are unchanged.
@@ -122,3 +122,17 @@ Alexa or Google skill (which runs in Amazon's or Google's cloud, not in the home
 from home use. The remote access key only finds the controller; the token is still checked on every
 call, and rate limits apply as on the home network. Remote access stays off while the factory
 password is set.
+
+## Weather station (`wx`, firmware 2.2.1(129))
+An Ecowitt outdoor sensor heard by the ViriDrop weather bridge. `GET /api/v1/devices/wx`:
+`online` (a reading in the last 2 minutes), `bridge_online`, `last_report`, `signal_dbm` (bridge to
+controller), `battery_low` (the sensor's), and `readings`: `temperature {f,c}`, `humidity_percent`,
+`wind`/`gust {mph,kmh}`, `wind_from {degrees,compass}`, `uv_index`, `light_lux`, `pressure {inhg,hpa}`,
+`rain_today`, `rain_last_hour`, `rain_24h`, `rain_7d {in,mm}` (counted from the sensor's rain bucket
+since the bridge was paired). Readings are null until the first report since the controller started,
+or when the sensor doesn't send them. The single-device form adds `firmware`, `sensor {model,id,
+signal_dbm,packets_good,packets_bad}` and the rules: `skip` (after rain), `pause_when_windy {on,mph}`
+and `pause_when_freezing {on,f}`, each with `last_set`. Windy and freezing pauses are rain delays (1 h
+and 2 h from each such reading, kept going while it lasts), so `/status` shows them as `rain_delay`.
+`/status` lists the station under `devices` (`online`, `temperature`) and raises `device_offline`
+(bridge not heard), `sensor_not_heard` and `device_battery_low` alerts.

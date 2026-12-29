@@ -82,6 +82,16 @@ bool weather_station_on_report(const uint8_t mac[6], int8_t rssi, const uint8_t*
 			s.rain.last_delay_set = now;
 			dirty = true;
 		}
+		// windy or near freezing -> pause watering (kept going while it lasts)
+		WxHoldReason why;
+		const uint32_t hold = wx_hold_until(s, now, m->have & VDRG_WXH_TEMP, m->temp_c100,
+		                                    m->have & VDRG_WXH_WIND, m->wind_cms, os.nvdata.rd_stop_time, why);
+		if (hold) {
+			os.nvdata.rd_stop_time = hold;
+			if (os.status.rain_delayed) os.nvdata_save();
+			if (why == WX_HOLD_WIND) s.last_wind_set = now; else s.last_freeze_set = now;
+			dirty = true;
+		}
 	}
 	return true;
 }
@@ -111,6 +121,15 @@ bool weather_station_set_skip(bool on, uint32_t x100, uint32_t hours) {
 	s.rain.skip_on = on ? 1 : 0;
 	s.rain.skip_x100 = (uint16_t)x100;
 	s.rain.skip_hours = (uint8_t)hours;
+	save_now();
+	return true;
+}
+
+bool weather_station_set_rules(bool wind_on, uint32_t wind_mph, bool freeze_on, int32_t freeze_f) {
+	if (wind_mph < 5 || wind_mph > 60 || freeze_f < 25 || freeze_f > 50) return false;
+	ensure_loaded();
+	s.wind_on = wind_on ? 1 : 0; s.wind_mph = (uint8_t)wind_mph;
+	s.freeze_on = freeze_on ? 1 : 0; s.freeze_f = (int8_t)freeze_f;
 	save_now();
 	return true;
 }

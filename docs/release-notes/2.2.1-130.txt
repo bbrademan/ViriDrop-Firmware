@@ -1,0 +1,30 @@
+ViriDrop 2.2.1 (130)
+
+Includes everything from 129, which was not published on its own.
+
+- New: weather station. With a ViriDrop weather bridge, the controller receives an Ecowitt
+  WS69 or WH65 outdoor sensor directly (no Ecowitt gateway, app or account). Turn it on in
+  the app under More > Weather station. Home shows the outside temperature, humidity, wind
+  and rain in the last 24 hours; the page shows UV, light, pressure, gusts and 48 hours of
+  rain.
+- The weather station can pause watering after rain, like the rain gauge: when it measures
+  a set amount in 24 hours, it sets a rain delay.
+- The controller listens for the rain gauge, the weather bridge and smart chargers whenever
+  the rain gauge or the weather station option is on.
+- Network address in the app: More > Wi-Fi and MQTT can now give the controller a fixed
+  address (or go back to automatic), with checks for common mistakes.
+- A Wi-Fi reset (the button held 5-15 s, or Change Wi-Fi network in the app) now also
+  switches back to an automatic address, so a wrong fixed address can't keep the
+  controller off the network.
+- Change Wi-Fi network in the app shows step-by-step instructions for the phone.
+- New: the weather station can pause watering when it's windy (average wind at or above a
+  set speed, 15 mph to start) or near freezing (at or below a set temperature, 37 degrees F to
+  start). Each pause is a rain delay that lasts while the condition does (1 hour after the
+  wind drops, 2 hours after it warms up); it shows on Home and can be cancelled there.
+  Both are on the Weather station page.
+- API v1: the weather station appears as device "wx" in /devices, /devices/wx, /status
+  (with alerts when the bridge or the sensor isn't heard, or the sensor battery is low)
+  and on MQTT as device/wx.
+- Weather bridge build 3 (flashed separately): remembers that the sensor is a WS69, tunes
+  itself to the sensor's exact frequency and then listens with a narrower filter for a
+  little more range.

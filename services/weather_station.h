@@ -47,4 +47,6 @@ void weather_station_loop();
 bool weather_station_set_enabled(bool on);
 void weather_station_unpair();
 bool weather_station_set_skip(bool on, uint32_t x100, uint32_t hours);
+/** Pause watering while windy (average wind >= mph, 5..60) or near freezing (<= degF, 25..50). */
+bool weather_station_set_rules(bool wind_on, uint32_t wind_mph, bool freeze_on, int32_t freeze_f);
 void weather_station_clear_history();

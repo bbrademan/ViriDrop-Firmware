@@ -1164,7 +1164,7 @@ def check_weather_station(server):
     """ViriDrop optional weather station: off by default, settings validated, guests can read but not change."""
     data = server.get_json("jwx")
     require_keys("/jwx", data, ["en", "listen", "paired", "mac", "now", "seen", "bseen", "online", "bonline", "age", "model", "id",
-                                "temp", "hum", "wind", "gust", "dir", "uv", "lux", "hpa", "rain", "hourly", "skip", "link"])
+                                "temp", "hum", "wind", "gust", "dir", "uv", "lux", "hpa", "rain", "hourly", "skip", "rules", "link"])
     assert data["en"] == 0 and data["paired"] == 0 and data["online"] == 0 and data["seen"] == 0 and data["bonline"] == 0, data
     assert data["temp"] is None and data["wind"] is None and data["hpa"] is None, data
     require_keys("/jwx rain", data["rain"], ["today", "h24", "d7"])
@@ -1178,6 +1178,11 @@ def check_weather_station(server):
     assert server.get_json("cwx", {"skh": "0"})["result"] == 17
     assert server.get_json("cwx", {"skon": "1", "skin": "40", "skh": "36"})["result"] == 1
     assert server.get_json("jwx")["skip"] == {"on": 1, "in": 40, "h": 36, "last": 0}
+    assert data["rules"] == {"wind": {"on": 0, "mph": 15, "last": 0}, "freeze": {"on": 0, "f": 37, "last": 0}}, data["rules"]
+    assert server.get_json("cwx", {"wdmph": "4"})["result"] == 17
+    assert server.get_json("cwx", {"frzf": "51"})["result"] == 17
+    assert server.get_json("cwx", {"wdon": "1", "wdmph": "20", "frzon": "1", "frzf": "34"})["result"] == 1
+    assert server.get_json("jwx")["rules"] == {"wind": {"on": 1, "mph": 20, "last": 0}, "freeze": {"on": 1, "f": 34, "last": 0}}
     assert server.get_json("cwx", {"unpair": "1", "clear": "1"})["result"] == 1
     added = server.get_json("ga", {"name": "Viewer", "lv": "1"})
     code = added["code"]

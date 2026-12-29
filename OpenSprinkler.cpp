@@ -3544,6 +3544,10 @@ void OpenSprinkler::set_screen_led(unsigned char status) {
 
 void OpenSprinkler::reset_to_ap() {
 	iopts[IOPT_WIFI_MODE] = OS_WIFI_MODE_AP;
+	// ViriDrop: a Wi-Fi reset (button, or the app's "Change Wi-Fi network") also goes back to an automatic
+	// (DHCP) address. A fixed address belongs to the old network, and a wrong one would otherwise keep the
+	// controller off the network after the reset, leaving only a factory reset.
+	iopts[IOPT_USE_DHCP] = 1;
 	iopts_save();
 	reboot_dev(REBOOT_CAUSE_RSTAP);
 }

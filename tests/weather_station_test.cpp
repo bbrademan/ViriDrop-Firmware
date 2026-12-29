@@ -46,6 +46,27 @@ int main() {
 	wx_unpair(s);
 	CHECK(!s.paired && !s.have_count && wx_rain_7d_x100(s, t + 3700) == 28);
 	CHECK(wx_apply_rain(s, t + 3800, 500, 254, 0x2a) == 0);
+	// ---- wind and freeze rules ----
+	WeatherStationStore q; wx_store_init(q);
+	CHECK(q.wind_mph == 15 && q.freeze_f == 37 && !q.wind_on && !q.freeze_on);
+	WxHoldReason why;
+	const uint32_t n = day + 6 * 3600;
+	q.enabled = 1; q.paired = 1;
+	CHECK(wx_hold_until(q, n, true, 0, true, 2000, 0, why) == 0 && why == WX_HOLD_NONE);        // rules off
+	q.wind_on = 1; q.freeze_on = 1;
+	CHECK(wx_hold_until(q, n, true, 1500, true, 670, 0, why) == 0);                             // 15 mph is 670.6 cm/s: 669.. below
+	CHECK(wx_hold_until(q, n, true, 1500, true, 671, 0, why) == n + WX_WIND_HOLD_S && why == WX_HOLD_WIND);
+	CHECK(wx_hold_until(q, n, false, 0, false, 0, 0, why) == 0);                                // nothing measured
+	CHECK(wx_hold_until(q, n, true, 277, true, 0, 0, why) == n + WX_FREEZE_HOLD_S && why == WX_HOLD_FREEZE);   // 2.77 C = 36.99 F
+	CHECK(wx_hold_until(q, n, true, 278, true, 0, 0, why) == 0);                                // 2.78 C = 37.004 F: above
+	CHECK(wx_hold_until(q, n, true, -500, true, 900, 0, why) == n + WX_FREEZE_HOLD_S && why == WX_HOLD_FREEZE);  // both: the longer
+	// a pause already running is only lengthened by 30 min or more
+	CHECK(wx_hold_until(q, n, true, 1500, true, 900, n + 3000, why) == 0 && why == WX_HOLD_NONE);
+	CHECK(wx_hold_until(q, n + 1800, true, 1500, true, 900, n + 3000, why) == n + 1800 + WX_WIND_HOLD_S);
+	// an older, longer rain delay is left alone
+	CHECK(wx_hold_until(q, n, true, 1500, true, 900, n + 86400, why) == 0);
+	// not paired: nothing
+	q.paired = 0; CHECK(wx_hold_until(q, n, true, -500, true, 900, 0, why) == 0);
 	printf("weather station: %d checks, %d failed\n", checks, fails);
 	return fails ? 1 : 0;
 }
