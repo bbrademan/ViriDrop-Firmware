@@ -16,6 +16,8 @@ enum vdrg_type : uint8_t {
     VDRG_REPORT_ACK   = 0x82,   // controller -> gauge: optional settings for the gauge
     VDRG_CHG_STATUS   = 0x04,   // smart charger -> broadcast on its Wi-Fi channel, every 10 s (no pairing)
     VDRG_CHG_ACK      = 0x84,   // controller -> charger: "heard you"
+    VDRG_WX_REPORT    = 0x05,   // weather bridge -> broadcast, each new sensor reading (about every 16 s)
+    VDRG_WX_ACK       = 0x85,   // controller -> bridge: "heard you", with the controller's Wi-Fi channel
 };
 
 // report flags
@@ -141,3 +143,56 @@ typedef struct __attribute__((packed)) {
     vdrg_hdr_t h;
     uint8_t  channel;      // controller's Wi-Fi channel
 } vdrg_chg_ack_t;
+
+// ---------------- ViriDrop weather bridge (2.2.1(129) and later) ----------------
+// A USB-powered ESP32-C3 + CC1101 that hears an Ecowitt outdoor sensor (WS69 / WH65, 915 MHz) and passes
+// each reading on. It doesn't join Wi-Fi: it broadcasts on one channel at a time until a controller answers
+// with VDRG_WX_ACK (which carries the controller's channel), then stays there. The controller takes the first
+// bridge it hears while the weather station option is on, and only that one afterwards (forget = unpair).
+
+// vdrg_wx_report_t.model
+#define VDRG_WX_WS69        1       // Ecowitt WS69 7-in-1 (with pressure)
+#define VDRG_WX_WH65        2       // Ecowitt WH65 / WS69 without the long packet
+
+// vdrg_wx_report_t.have: which readings the sensor sent (it marks missing ones)
+#define VDRG_WXH_TEMP       0x0001
+#define VDRG_WXH_HUM        0x0002
+#define VDRG_WXH_WIND       0x0004
+#define VDRG_WXH_GUST       0x0008
+#define VDRG_WXH_DIR        0x0010
+#define VDRG_WXH_UV         0x0020
+#define VDRG_WXH_LIGHT      0x0040
+#define VDRG_WXH_PRESSURE   0x0080
+
+// vdrg_wx_report_t.flags
+#define VDRG_WXF_LOW_BATT   0x01    // the sensor says its battery is low
+#define VDRG_WXF_STALE      0x02    // no new reading for a while: this repeats the last one (see age_s)
+
+typedef struct __attribute__((packed)) {
+    vdrg_hdr_t h;
+    uint16_t fw;           // bridge firmware build
+    uint8_t  model;        // VDRG_WX_*
+    uint8_t  sensor_id;    // the sensor's ID (it changes when the sensor's batteries are changed)
+    uint16_t have;         // VDRG_WXH_*
+    uint8_t  flags;        // VDRG_WXF_*
+    int8_t   sensor_rssi;  // how strongly the bridge hears the sensor (dBm)
+    int16_t  temp_c100;    // 1/100 degC
+    uint8_t  humidity;     // %
+    uint8_t  uvi;          // UV index
+    uint16_t wind_cms;     // average wind, cm/s
+    uint16_t gust_cms;     // gust, cm/s
+    uint16_t wind_dir;     // degrees the wind comes from
+    uint16_t rain_count;   // the sensor's rain counter: counts up forever, wraps at 65536, restarts at 0
+                           // after a battery change. The controller works from the difference.
+    uint16_t rain_um;      // rain per count in micrometres (254 = 0.01 in)
+    uint32_t light_lux;    // lux
+    uint16_t pressure_hpa10; // 1/10 hPa (WS69 only)
+    uint16_t age_s;        // seconds since the bridge heard this reading
+    uint16_t good;         // good sensor packets since the bridge started (wraps)
+    uint16_t bad;          // packets that failed their checks (wraps)
+} vdrg_wx_report_t;
+
+typedef struct __attribute__((packed)) {
+    vdrg_hdr_t h;
+    uint8_t  channel;      // controller's Wi-Fi channel
+} vdrg_wx_ack_t;

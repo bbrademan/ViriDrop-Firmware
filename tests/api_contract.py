@@ -1160,6 +1160,39 @@ def check_rain_gauge(server):
     print("PASS /jrg /crg (rain gauge option)")
 
 
+def check_weather_station(server):
+    """ViriDrop optional weather station: off by default, settings validated, guests can read but not change."""
+    data = server.get_json("jwx")
+    require_keys("/jwx", data, ["en", "listen", "paired", "mac", "now", "seen", "online", "age", "model", "id",
+                                "temp", "hum", "wind", "gust", "dir", "uv", "lux", "hpa", "rain", "hourly", "skip", "link"])
+    assert data["en"] == 0 and data["paired"] == 0 and data["online"] == 0 and data["seen"] == 0, data
+    assert data["temp"] is None and data["wind"] is None and data["hpa"] is None, data
+    require_keys("/jwx rain", data["rain"], ["today", "h24", "d7"])
+    assert len(data["hourly"]) == 48, len(data["hourly"])
+    assert data["skip"] == {"on": 0, "in": 25, "h": 24, "last": 0}, data["skip"]
+    require_keys("/jwx link", data["link"], ["srssi", "rssi", "fw", "good", "bad", "reports"])
+    assert server.get_json("cwx", {})["result"] == 16                        # nothing to change
+    assert server.get_json("cwx", {"en": "1"})["result"] == 1
+    assert server.get_json("jwx")["en"] == 1
+    assert server.get_json("cwx", {"skin": "3"})["result"] == 17
+    assert server.get_json("cwx", {"skh": "0"})["result"] == 17
+    assert server.get_json("cwx", {"skon": "1", "skin": "40", "skh": "36"})["result"] == 1
+    assert server.get_json("jwx")["skip"] == {"on": 1, "in": 40, "h": 36, "last": 0}
+    assert server.get_json("cwx", {"unpair": "1", "clear": "1"})["result"] == 1
+    added = server.get_json("ga", {"name": "Viewer", "lv": "1"})
+    code = added["code"]
+    query = urllib.parse.urlencode({"pw": code})
+    with urllib.request.urlopen(f"http://127.0.0.1:{server.port}/jwx?{query}", timeout=3) as response:
+        assert json.load(response)["en"] == 1
+    query = urllib.parse.urlencode({"pw": code, "en": "0"})
+    with urllib.request.urlopen(f"http://127.0.0.1:{server.port}/cwx?{query}", timeout=3) as response:
+        assert json.load(response)["result"] != 1
+    server.get_json("dg", {"gid": str(added["gid"])})
+    assert server.get_json("cwx", {"en": "0"})["result"] == 1
+    assert server.get_json("jwx")["en"] == 0
+    print("PASS /jwx /cwx (weather station option)")
+
+
 def run_contract(server):
     checks = [
         ("jo", check_options),
@@ -1184,6 +1217,7 @@ def run_contract(server):
     check_analog_port_contract(server)
     check_remote_extension_policy(server)
     check_rain_gauge(server)
+    check_weather_station(server)
 
 
 def main():

@@ -1,0 +1,11 @@
+ViriDrop 2.2.1 (129)
+
+- New: weather station. With a ViriDrop weather bridge, the controller receives an Ecowitt
+  WS69 or WH65 outdoor sensor directly (no Ecowitt gateway, app or account). Turn it on in
+  the app under More > Weather station. Home shows the outside temperature, humidity, wind
+  and rain in the last 24 hours; the page shows UV, light, pressure, gusts and 48 hours of
+  rain.
+- The weather station can pause watering after rain, like the rain gauge: when it measures
+  a set amount in 24 hours, it sets a rain delay.
+- The controller listens for the rain gauge, the weather bridge and smart chargers whenever
+  the rain gauge or the weather station option is on.

@@ -1,4 +1,5 @@
 #include "services/rain_gauge.h"
+#include "services/weather_station.h"
 #include "services/vdrg_protocol.h"
 #include "storage/files.h"
 #include "OpenSprinkler.h"
@@ -129,6 +130,7 @@ void pair_with(const RxMsg& m, uint8_t fw, uint16_t tip_um) {
 }
 
 static_assert(sizeof(vdrg_chg_status_t) <= sizeof(RxMsg::data), "charger status must fit the receive queue");
+static_assert(sizeof(vdrg_wx_report_t) <= sizeof(RxMsg::data), "weather report must fit the receive queue");
 
 // A smart charger's status: remember it (by MAC; the oldest slot is reused) and say we heard it.
 void handle_charger(const RxMsg& m) {
@@ -157,6 +159,15 @@ void handle(const RxMsg& m) {
 	const vdrg_hdr_t* h = (const vdrg_hdr_t*)m.data;
 	if (h->type == VDRG_CHG_STATUS) {
 		if (m.len >= sizeof(vdrg_chg_status_t)) handle_charger(m);
+		return;
+	}
+	if (h->type == VDRG_WX_REPORT) {                   // weather bridge (services/weather_station.cpp)
+		if (weather_station_on_report(m.mac, m.rssi, m.data, m.len)) {
+			vdrg_wx_ack_t a = {};
+			fill_hdr(a.h, VDRG_WX_ACK);
+			a.channel = (uint8_t)WiFi.channel();
+			send_to(m.mac, &a, sizeof a);
+		}
 		return;
 	}
 	const bool is_paired_gauge = g.paired && memcmp(m.mac, g.mac, 6) == 0;
@@ -222,7 +233,8 @@ void handle(const RxMsg& m) {
 void rain_gauge_loop() {
 	ensure_loaded();
 #if defined(ESP32)
-	const bool want = g.enabled && !useEth && WiFi.status() == WL_CONNECTED;
+	// The listener runs for the rain gauge or the weather station (chargers are heard whenever it runs).
+	const bool want = (g.enabled || weather_station_enabled()) && !useEth && WiFi.status() == WL_CONNECTED;
 	if (want && !now_up) radio_up();
 	else if (!want && now_up) radio_down();
 	RxMsg m;

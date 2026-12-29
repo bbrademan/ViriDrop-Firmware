@@ -32,7 +32,7 @@
 														// if this number is different from the one stored in non-volatile memory
 														// a device reset will be automatically triggered
 
-#define OS_FW_MINOR 128
+#define OS_FW_MINOR 129
 
 /** Hardware version base numbers */
 #define OS_HW_VERSION_BASE   0x00 // OpenSprinkler
@@ -62,6 +62,7 @@
 #define ZONE_PROFILE_FILENAME "/vdzone.dat"  // ViriDrop: zone setup answers (api/zone_profiles.cpp)
 #define GUESTS_FILENAME       "/vdguest.dat" // ViriDrop: guest access (services/guests.cpp)
 #define RAIN_GAUGE_FILENAME   "/vdgauge.dat" // ViriDrop: optional rain gauge (services/rain_gauge.cpp)
+#define WEATHER_STATION_FILENAME "/vdwx.dat"  // ViriDrop: optional weather station (services/weather_station.cpp)
 #define NVCON_FILENAME        "/nvcon.dat"
 #define PROG_FILENAME         "/prog.dat"
 #define DONE_FILENAME         "/done.dat"
@@ -73,6 +74,7 @@
 #define ZONE_PROFILE_FILENAME "vdzone.dat"  // ViriDrop: zone setup answers (api/zone_profiles.cpp)
 #define GUESTS_FILENAME       "vdguest.dat"  // ViriDrop: guest access (services/guests.cpp)
 #define RAIN_GAUGE_FILENAME   "vdgauge.dat"  // ViriDrop: optional rain gauge (services/rain_gauge.cpp)
+#define WEATHER_STATION_FILENAME "vdwx.dat"   // ViriDrop: optional weather station (services/weather_station.cpp)
 #define NVCON_FILENAME        "nvcon.dat"   // non-volatile controller data file, see OpenSprinkler.h --> struct NVConData
 #define PROG_FILENAME         "prog.dat"    // program data file
 #define DONE_FILENAME         "done.dat"    // used to indicate the completion of all files

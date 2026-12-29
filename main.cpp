@@ -39,6 +39,7 @@
 #include "services/cloud_identity.h"
 #include "services/viridrop_screen.h"
 #include "services/rain_gauge.h"
+#include "services/weather_station.h"
 #include "sensors/flow_rate.h"
 #include "sensors/flow_rate_window.h"
 
@@ -850,6 +851,7 @@ void do_loop()
 	}
 
 	rain_gauge_loop();  // ViriDrop: optional rain gauge (does nothing until the owner turns it on)
+	weather_station_loop();  // ViriDrop: optional weather station (saves its rain history)
 	#if defined(ESP32)
 	os.update_status_led();
 	#endif
